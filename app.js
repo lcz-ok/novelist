@@ -469,6 +469,74 @@ async function ghPut(repo, token, path, b64content) {
   if (!res.ok) throw new Error('写入 GitHub 失败 HTTP ' + res.status);
 }
 
+/* ---------- ③ 管理图书 ---------- */
+document.getElementById('refreshManageBtn').onclick = loadManageList;
+
+async function loadManageList() {
+  const list = document.getElementById('manageList');
+  const empty = document.getElementById('manageEmpty');
+  const status = document.getElementById('manageStatus');
+  list.innerHTML = '';
+  if (!activeRepo()) {
+    empty.hidden = false;
+    return;
+  }
+  let catalog;
+  try { catalog = await fetchCatalog(); }
+  catch (err) {
+    empty.hidden = false;
+    empty.textContent = '读取书店目录失败：' + err.message;
+    return;
+  }
+  empty.hidden = catalog.books.length > 0;
+  catalog.books.forEach(b => {
+    const row = document.createElement('div');
+    row.className = 'manage-row';
+    row.innerHTML = `
+      <span class="manage-title"></span>
+      <span class="manage-meta"></span>
+      <button class="btn danger small">下架</button>`;
+    row.querySelector('.manage-title').textContent = b.title;
+    row.querySelector('.manage-meta').textContent = (b.enc ? '🔒加密 · ' : '') + (b.author || '佚名');
+    row.querySelector('button').onclick = () => removeBook(b, row, status);
+    list.appendChild(row);
+  });
+}
+
+async function removeBook(b, rowEl, statusEl) {
+  if (!confirm(`确定将《${b.title}》从书店下架吗？`)) return;
+  const repo = state.cfg.repo, token = state.cfg.token;
+  if (!repo || !token) { alert('请先在①配置AI里填写 GitHub 仓库与 Token'); return; }
+  statusEl.textContent = '正在下架…';
+  try {
+    // 删除书籍文件
+    await ghDelete(repo, token, `store/books/${b.file}`);
+    // 更新目录
+    let catalog = await ghGet(repo, token, 'store/catalog.json');
+    catalog.books = catalog.books.filter(x => x.id !== b.id);
+    const catB64 = btoa(unescape(encodeURIComponent(JSON.stringify(catalog, null, 2))));
+    await ghPut(repo, token, 'store/catalog.json', catB64);
+    rowEl.remove();
+    statusEl.textContent = `✅ 已下架《${b.title}》`;
+  } catch (err) {
+    statusEl.textContent = '下架失败：' + err.message;
+  }
+}
+
+async function ghDelete(repo, token, path) {
+  const ex = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' },
+  });
+  if (!ex.ok) return; // 文件不存在则跳过
+  const sha = (await ex.json()).sha;
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+    method: 'DELETE',
+    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' },
+    body: JSON.stringify({ message: 'delete ' + path, sha, branch: STORE_BRANCH }),
+  });
+  if (!res.ok && res.status !== 404) throw new Error('删除文件失败 HTTP ' + res.status);
+}
+
 /* ---------- 初始化 ---------- */
 document.getElementById('readerModal').hidden = true; // 确保弹窗默认关闭
 refreshUserChip();
