@@ -1,0 +1,33 @@
+{
+  "name": "novelist",
+  "version": "1.0.0",
+  "description": "小说器 —— 阅读与创作应用（书架 / 书店 / 管理员 AI 生成）",
+  "main": "electron/main.js",
+  "author": "Lczdyx2026@163.com",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux",
+    "cap:add": "cap add android",
+    "cap:sync": "cap sync",
+    "cap:open:android": "cap open android"
+  },
+  "build": {
+    "appId": "com.novelist.app",
+    "productName": "小说器",
+    "files": ["index.html", "style.css", "app.js", "store/**/*"],
+    "directories": { "output": "dist" },
+    "win": { "target": ["nsis", "portable"] },
+    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.books" },
+    "linux": { "target": ["AppImage", "deb"], "category": "Reading" }
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3",
+    "@capacitor/cli": "^6.0.0",
+    "@capacitor/core": "^6.0.0",
+    "@capacitor/android": "^6.0.0"
+  }
+}

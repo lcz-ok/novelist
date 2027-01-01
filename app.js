@@ -5,8 +5,8 @@
  * 书店数据源：GitHub 上的 store/catalog.json，书籍文件 store/books/<id>.xs
  */
 
-const ADMIN_USER = 'admin';
-const ADMIN_PASS = 'novel@2024';
+const ADMIN_USER = 'Lczdyx2026@163.com';
+const ADMIN_PASS = 'abg13579';
 const STORE_BRANCH = 'main';
 
 /* ---------- 工具：本地存储 ---------- */
