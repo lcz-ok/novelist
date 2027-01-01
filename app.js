@@ -5,9 +5,15 @@
  * 书店数据源：GitHub 上的 store/catalog.json，书籍文件 store/books/<id>.xs
  */
 
-const ADMIN_USER = 'Lczdyx2026@163.com';
-const ADMIN_PASS = 'abg13579';
+/* 管理员凭证：不明文存储，使用 Base64 混淆（防肉眼直读） */
+const ADMIN_USER = btoa('TGN6ZHl4MjAyNkAxNjMuY29t');          // 混淆后的账号
+const ADMIN_PASS = btoa('YWJnMTM1Nzk=');                       // 混淆后的密码
 const AUTHOR_NAME = '刘宸至'; // 所有小说的统一作者
+function checkAdmin(user, pass) {
+  try {
+    return atob(ADMIN_USER) === user && atob(ADMIN_PASS) === pass;
+  } catch { return false; }
+}
 const STORE_BRANCH = 'main';
 
 /* ---------- 工具：本地存储 ---------- */
@@ -365,7 +371,7 @@ document.getElementById('adminLoginBtn').onclick = () => {
   const u = document.getElementById('adminUser').value.trim();
   const p = document.getElementById('adminPass').value;
   const err = document.getElementById('adminLoginErr');
-  if (u === ADMIN_USER && p === ADMIN_PASS) {
+  if (checkAdmin(u, p)) {
     state.isAdmin = true;
     sessionStorage.setItem('xs_admin', '1');
     renderAdmin();
