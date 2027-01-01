@@ -1,0 +1,455 @@
+/* ============ 小说器 Novelist ============ */
+/* 格式说明：
+ *  .xs  = 明文小说文件（JSON），本应用专用
+ *  .vxs = 加密小说文件（JSON，内含加密正文），导入时需密码
+ * 书店数据源：GitHub 上的 store/catalog.json，书籍文件 store/books/<id>.xs
+ */
+
+const ADMIN_USER = 'admin';
+const ADMIN_PASS = 'novel@2024';
+const STORE_BRANCH = 'main';
+
+/* ---------- 工具：本地存储 ---------- */
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+};
+
+/* 自动从 GitHub Pages 地址推断所属仓库（读者无需配置即可看到书店）。
+ * 形如 https://<owner>.github.io/<repo>/  ->  owner/repo */
+function detectRepoFromUrl() {
+  try {
+    const u = new URL(location.href);
+    const m = u.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
+    if (m && u.pathname.length > 1) {
+      const repo = u.pathname.split('/')[1];
+      if (repo) return `${m[1]}/${repo}`;
+    }
+  } catch {}
+  return null;
+}
+
+const state = {
+  shelf: store.get('xs_shelf', []),      // [{id,title,author,cover(=dataURL或null),body,enc,addedAt}]
+  cfg: store.get('xs_cfg', {}),           // {repo,token,aiBase,aiKey,aiModel}
+  isAdmin: sessionStorage.getItem('xs_admin') === '1',
+  currentBook: null,
+  coverDataUrl: null,
+};
+/* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 */
+function activeRepo() { return state.cfg.repo || detectRepoFromUrl(); }
+
+function saveShelf() { store.set('xs_shelf', state.shelf); }
+function saveCfg() { store.set('xs_cfg', state.cfg); }
+
+/* ---------- 视图切换 ---------- */
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.onclick = () => switchView(btn.dataset.view);
+});
+document.querySelectorAll('[data-goto]').forEach(el => {
+  el.onclick = (e) => { e.preventDefault(); switchView(el.dataset.goto); };
+});
+function switchView(name) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + name).classList.add('active');
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.view === name));
+  if (name === 'shelf') renderShelf();
+  if (name === 'store') refreshStore();
+  if (name === 'admin') renderAdmin();
+}
+
+function refreshUserChip() {
+  const chip = document.getElementById('userChip');
+  if (state.isAdmin) { chip.hidden = false; chip.textContent = '👤 管理员'; }
+  else chip.hidden = true;
+}
+
+/* ---------- 书架 ---------- */
+function renderShelf() {
+  const grid = document.getElementById('shelfGrid');
+  const empty = document.getElementById('shelfEmpty');
+  grid.innerHTML = '';
+  empty.hidden = state.shelf.length > 0;
+  state.shelf.forEach(book => grid.appendChild(bookCard(book, openBook)));
+}
+
+function bookCard(book, onClick) {
+  const el = document.createElement('div');
+  el.className = 'book';
+  const cover = book.cover
+    ? `<img src="${book.cover}" alt="">`
+    : `<span>${book.enc ? '🔒' : '📕'}</span>`;
+  el.innerHTML = `
+    <div class="book-cover">${cover}</div>
+    <div class="book-meta">
+      <div class="book-title"></div>
+      <div class="book-author"></div>
+      ${book.enc ? '<span class="badge enc">加密</span>' : ''}
+    </div>`;
+  el.querySelector('.book-title').textContent = book.title;
+  el.querySelector('.book-author').textContent = book.author || '佚名';
+  el.onclick = () => onClick(book);
+  return el;
+}
+
+function openBook(book) {
+  state.currentBook = book;
+  document.getElementById('readerTitle').textContent = book.title;
+  document.getElementById('readerBody').textContent = book.body || '（空）';
+  document.getElementById('readerModal').hidden = false;
+}
+document.getElementById('readerClose').onclick = () => document.getElementById('readerModal').hidden = true;
+document.getElementById('readerDelete').onclick = () => {
+  const b = state.currentBook;
+  state.shelf = state.shelf.filter(x => x.id !== b.id);
+  saveShelf(); renderShelf();
+  document.getElementById('readerModal').hidden = true;
+};
+document.getElementById('readerExport').onclick = () => {
+  const b = state.currentBook;
+  downloadFile(b.title + '.xs', buildXs(b));
+};
+
+/* ---------- .xs / .vxs 文件构建 ---------- */
+function buildXs(book) {
+  return JSON.stringify({
+    fmt: 'xs', ver: 1, title: book.title, author: book.author || '佚名',
+    cover: book.cover || null, body: book.body || '', enc: false, exportedAt: new Date().toISOString(),
+  }, null, 2);
+}
+async function buildVxs(book, password) {
+  const body = await encryptText(book.body || '', password);
+  return JSON.stringify({
+    fmt: 'vxs', ver: 1, title: book.title, author: book.author || '佚名',
+    cover: book.cover || null, enc: true, bodyCipher: body, exportedAt: new Date().toISOString(),
+  }, null, 2);
+}
+
+/* WebCrypto 加解密（PBKDF2 + AES-GCM） */
+async function deriveKey(password, salt) {
+  const enc = new TextEncoder();
+  const mb = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
+    mb, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64ToBuf = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function encryptText(plain, password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(password, salt);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plain));
+  return { salt: bufToB64(salt), iv: bufToB64(iv), data: bufToB64(ct) };
+}
+async function decryptText(cipher, password) {
+  const key = await deriveKey(password, b64ToBuf(cipher.salt));
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(cipher.iv) }, key, b64ToBuf(cipher.data));
+  return new TextDecoder().decode(pt);
+}
+
+/* ---------- 导入（.xs / .vxs） ---------- */
+document.getElementById('importBtn').onclick = () => document.getElementById('filePicker').click();
+document.getElementById('filePicker').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const text = await file.text();
+  let data;
+  try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs 文件'); }
+  if (data.fmt === 'xs') {
+    importToShelf(data);
+  } else if (data.fmt === 'vxs') {
+    const pw = prompt(`《${data.title}》是加密小说，请输入解密密码：`);
+    if (pw === null) return;
+    try {
+      const body = await decryptText(data.bodyCipher, pw);
+      importToShelf({ ...data, body });
+    } catch { alert('密码错误，无法导入该加密小说'); }
+  } else {
+    alert('无法识别的文件格式');
+  }
+};
+
+function importToShelf(data) {
+  const id = 'b_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  state.shelf.push({
+    id, title: data.title || '未命名', author: data.author || '佚名',
+    cover: data.cover || null, body: data.body || '', enc: !!data.enc, addedAt: Date.now(),
+  });
+  saveShelf(); renderShelf();
+  switchView('shelf');
+  alert(`已导入《${data.title}》到书架`);
+}
+
+function downloadFile(name, content) {
+  const blob = new Blob([content], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ---------- 书店（GitHub） ---------- */
+async function fetchCatalog() {
+  const repo = activeRepo();
+  if (!repo) throw new Error('未能识别书店仓库');
+  const url = `https://raw.githubusercontent.com/${repo}/${STORE_BRANCH}/store/catalog.json`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('目录不存在或为空（HTTP ' + res.status + '）');
+  return res.json();
+}
+
+async function refreshStore() {
+  const grid = document.getElementById('storeGrid');
+  const empty = document.getElementById('storeEmpty');
+  grid.innerHTML = '';
+  if (!activeRepo()) {
+    empty.hidden = false;
+    document.getElementById('storeEmptyText').textContent = '书店仓库未识别（需部署到 GitHub Pages，或由管理员在「管理员」页设置仓库）。';
+    return;
+  }
+  let catalog;
+  try { catalog = await fetchCatalog(); }
+  catch (err) {
+    empty.hidden = false;
+    document.getElementById('storeEmptyText').textContent = '书店目录加载失败：' + err.message;
+    return;
+  }
+  empty.hidden = catalog.books.length > 0;
+  document.getElementById('storeEmptyText').textContent = '书店里还没有书。';
+  const kw = document.getElementById('storeSearch').value.trim().toLowerCase();
+  catalog.books
+    .filter(b => !kw || b.title.toLowerCase().includes(kw) || (b.author || '').toLowerCase().includes(kw))
+    .forEach(b => grid.appendChild(storeCard(b)));
+}
+document.getElementById('refreshStoreBtn').onclick = refreshStore;
+document.getElementById('storeSearch').oninput = refreshStore;
+
+function storeCard(b) {
+  const el = document.createElement('div');
+  el.className = 'book';
+  el.innerHTML = `
+    <div class="book-cover">${b.cover ? `<img src="${b.cover}" alt="">` : `<span>${b.enc ? '🔒' : '📘'}</span>`}</div>
+    <div class="book-meta">
+      <div class="book-title"></div>
+      <div class="book-author"></div>
+      ${b.enc ? '<span class="badge enc">加密</span>' : ''}
+      <button class="btn primary small" style="margin-top:8px;width:100%">下载并导入</button>
+    </div>`;
+  el.querySelector('.book-title').textContent = b.title;
+  el.querySelector('.book-author').textContent = b.author || '佚名';
+  el.querySelector('button').onclick = () => downloadBook(b);
+  return el;
+}
+
+async function downloadBook(b) {
+  const repo = activeRepo();
+  const path = `store/books/${b.file}`;
+  const url = `https://raw.githubusercontent.com/${repo}/${STORE_BRANCH}/${path}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    if (data.fmt === 'xs') {
+      importToShelf({ ...b, body: data.body });
+    } else if (data.fmt === 'vxs') {
+      const pw = prompt(`《${b.title}》是加密小说，请输入解密密码：`);
+      if (pw === null) return;
+      try {
+        const body = await decryptText(data.bodyCipher, pw);
+        importToShelf({ ...b, body, enc: true });
+      } catch { alert('密码错误，无法导入该加密小说'); }
+    } else alert('书籍数据损坏');
+  } catch (err) { alert('下载失败：' + err.message); }
+}
+
+/* ---------- 管理员 ---------- */
+function renderAdmin() {
+  document.getElementById('adminLogin').hidden = state.isAdmin;
+  document.getElementById('adminPanel').hidden = !state.isAdmin;
+  if (state.isAdmin) {
+    document.getElementById('cfgRepo').value = state.cfg.repo || '';
+    document.getElementById('cfgToken').value = state.cfg.token || '';
+    document.getElementById('cfgAiBase').value = state.cfg.aiBase || '';
+    document.getElementById('cfgAiKey').value = state.cfg.aiKey || '';
+    document.getElementById('cfgAiModel').value = state.cfg.aiModel || '';
+  }
+  refreshUserChip();
+}
+
+document.getElementById('adminLoginBtn').onclick = () => {
+  const u = document.getElementById('adminUser').value.trim();
+  const p = document.getElementById('adminPass').value;
+  const err = document.getElementById('adminLoginErr');
+  if (u === ADMIN_USER && p === ADMIN_PASS) {
+    state.isAdmin = true;
+    sessionStorage.setItem('xs_admin', '1');
+    renderAdmin();
+  } else {
+    err.hidden = false;
+    err.textContent = '账号或密码错误';
+  }
+};
+document.getElementById('adminLogoutBtn').onclick = () => {
+  state.isAdmin = false;
+  sessionStorage.removeItem('xs_admin');
+  renderAdmin();
+};
+
+document.getElementById('saveCfgBtn').onclick = () => {
+  state.cfg = {
+    repo: document.getElementById('cfgRepo').value.trim(),
+    token: document.getElementById('cfgToken').value.trim(),
+    aiBase: document.getElementById('cfgAiBase').value.trim(),
+    aiKey: document.getElementById('cfgAiKey').value.trim(),
+    aiModel: document.getElementById('cfgAiModel').value.trim(),
+  };
+  saveCfg();
+  const ok = document.getElementById('cfgSaved');
+  ok.hidden = false;
+  setTimeout(() => ok.hidden = true, 1500);
+};
+
+/* 封面上传 */
+document.getElementById('coverInput').onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    state.coverDataUrl = reader.result;
+    const prev = document.getElementById('coverPreview');
+    document.getElementById('coverImg').src = reader.result;
+    prev.hidden = false;
+  };
+  reader.readAsDataURL(file);
+};
+
+/* AI 生成小说（OpenAI 兼容接口） */
+document.getElementById('genBtn').onclick = async () => {
+  const title = document.getElementById('genTitle').value.trim();
+  const prompt = document.getElementById('genPrompt').value.trim();
+  const len = document.getElementById('genLength').value;
+  const status = document.getElementById('genStatus');
+  if (!title || !prompt) return alert('请填写书名和题材设定');
+  if (!state.cfg.aiBase || !state.cfg.aiKey || !state.cfg.aiModel)
+    return alert('请先在上方保存 AI 模型配置（Base URL / Key / 模型名）');
+
+  status.textContent = 'AI 正在写作中…';
+  try {
+    const res = await fetch(state.cfg.aiBase.replace(/\/$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
+      body: JSON.stringify({
+        model: state.cfg.aiModel,
+        messages: [
+          { role: 'system', content: '你是一位中文小说作家。请根据设定写一章完整的小说正文，约 ' + len + ' 字，文笔优美，只输出正文。' },
+          { role: 'user', content: `书名：${title}\n设定：${prompt}\n请写第一章。` },
+        ],
+      }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const body = data.choices?.[0]?.message?.content || '';
+    document.getElementById('genBody').value = body;
+    document.getElementById('finalTitle').value = title;
+    document.getElementById('editorWrap').hidden = false;
+    status.textContent = '✓ 生成完成，可在下方编辑、上传封面并重命名。';
+  } catch (err) {
+    status.textContent = '生成失败：' + err.message + '（可检查 AI 配置或稍后重试）';
+  }
+};
+
+/* 加密开关 */
+document.getElementById('encToggle').onchange = (e) => {
+  document.getElementById('encPwWrap').hidden = !e.target.checked;
+};
+
+function currentDraftBook() {
+  return {
+    title: document.getElementById('finalTitle').value.trim() || '未命名',
+    author: document.getElementById('finalAuthor').value.trim() || '管理员',
+    cover: state.coverDataUrl,
+    body: document.getElementById('genBody').value,
+  };
+}
+
+/* 导出 .xs / .vxs */
+document.getElementById('downloadXsBtn').onclick = () => {
+  const b = currentDraftBook();
+  downloadFile(b.title + '.xs', buildXs(b));
+};
+document.getElementById('downloadVxsBtn').onclick = async () => {
+  const b = currentDraftBook();
+  const pw = document.getElementById('encPw').value;
+  if (!pw) return alert('请先设置加密密码');
+  downloadFile(b.title + '.vxs', await buildVxs(b, pw));
+};
+
+/* ---------- 上传到 GitHub 书店 ---------- */
+document.getElementById('uploadBtn').onclick = async () => {
+  const status = document.getElementById('uploadStatus');
+  const b = currentDraftBook();
+  const repo = state.cfg.repo, token = state.cfg.token;
+  if (!repo || !token) return alert('请先保存 GitHub 仓库与 Token 配置');
+  const enc = document.getElementById('encToggle').checked;
+  const pw = document.getElementById('encPw').value;
+  if (enc && !pw) return alert('加密上传需设置密码');
+
+  status.textContent = '正在上传…';
+  try {
+    const id = Date.now().toString(36);
+    const fileName = id + (enc ? '.vxs' : '.xs');
+    const content = enc ? await buildVxs(b, pw) : buildXs(b);
+    const b64 = btoa(unescape(encodeURIComponent(content)));
+
+    // 1) 上传书籍文件
+    await ghPut(repo, token, `store/books/${fileName}`, b64);
+
+    // 2) 读取并更新 catalog.json
+    let catalog = { books: [] };
+    try { catalog = await ghGet(repo, token, 'store/catalog.json'); } catch { /* 目录不存在则新建 */ }
+    catalog.books.push({
+      id, title: b.title, author: b.author, cover: b.cover || null,
+      enc, file: fileName, uploadedAt: new Date().toISOString(),
+    });
+    const catB64 = btoa(unescape(encodeURIComponent(JSON.stringify(catalog, null, 2))));
+    await ghPut(repo, token, 'store/catalog.json', catB64);
+
+    status.textContent = `✅ 已上传《${b.title}》到书店！读者可在书店页下载导入。`;
+  } catch (err) {
+    status.textContent = '上传失败：' + err.message;
+  }
+};
+
+async function ghGet(repo, token, path) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' },
+  });
+  if (!res.ok) throw new Error('读取目录失败 HTTP ' + res.status);
+  const data = await res.json();
+  return JSON.parse(decodeURIComponent(escape(atob(data.content.replace(/\n/g, '')))));
+}
+
+async function ghPut(repo, token, path, b64content) {
+  let sha = null;
+  const ex = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' },
+  });
+  if (ex.ok) sha = (await ex.json()).sha;
+
+  const body = { message: 'upload ' + path, content: b64content, branch: STORE_BRANCH };
+  if (sha) body.sha = sha;
+  const res = await fetch(`https://api.github.com/repos/${repo}/contents/${path}`, {
+    method: 'PUT',
+    headers: { 'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error('写入 GitHub 失败 HTTP ' + res.status);
+}
+
+/* ---------- 初始化 ---------- */
+refreshUserChip();
+renderShelf();

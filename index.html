@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小说器 · Novelist</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 顶部导航 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">📖</span>
+      <span class="brand-name">小说器</span>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-view="shelf">我的书架</button>
+      <button class="tab" data-view="store">书店</button>
+      <button class="tab" data-view="admin" id="tabAdminBtn">管理员</button>
+    </nav>
+    <div class="topbar-right">
+      <span class="user-chip" id="userChip" hidden></span>
+      <button class="btn ghost small" id="importBtn" title="导入 .xs / .vxs">导入</button>
+    </div>
+  </header>
+
+  <!-- 我的书架 -->
+  <section class="view active" id="view-shelf">
+    <div class="view-head">
+      <h2>我的书架</h2>
+      <p class="hint">这里显示你拥有的书。没有书？去 <a href="#" data-goto="store">书店</a> 获取吧。</p>
+    </div>
+    <div class="grid" id="shelfGrid"></div>
+    <div class="empty" id="shelfEmpty" hidden>
+      <div class="empty-icon">🗂️</div>
+      <p>书架空空如也</p>
+      <button class="btn primary" data-goto="store">去书店逛逛</button>
+    </div>
+  </section>
+
+  <!-- 书店 -->
+  <section class="view" id="view-store">
+    <div class="view-head">
+      <h2>书店</h2>
+      <p class="hint">这里展示管理员上传到 GitHub 的书，可下载并导入到你的书架。</p>
+    </div>
+    <div class="toolbar">
+      <input type="text" id="storeSearch" class="input" placeholder="搜索书名 / 作者…">
+      <button class="btn ghost small" id="refreshStoreBtn">刷新目录</button>
+    </div>
+    <div class="grid" id="storeGrid"></div>
+    <div class="empty" id="storeEmpty" hidden>
+      <div class="empty-icon">🏪</div>
+      <p id="storeEmptyText">书店里还没有书。</p>
+    </div>
+  </section>
+
+  <!-- 管理员 -->
+  <section class="view" id="view-admin">
+    <div id="adminLogin">
+      <div class="card login-card">
+        <h2>管理员登录</h2>
+        <p class="hint">登录后可配置 AI 模型、生成小说、上传封面并重命名后发布到书店（GitHub）。</p>
+        <label>管理员账号
+          <input type="text" id="adminUser" class="input" placeholder="admin">
+        </label>
+        <label>管理员密码
+          <input type="password" id="adminPass" class="input" placeholder="••••••">
+        </label>
+        <div id="adminLoginErr" class="err" hidden></div>
+        <button class="btn primary block" id="adminLoginBtn">登录</button>
+        <p class="hint small">默认账号 <code>admin</code> / 密码 <code>novel@2024</code>（可在「设置」中修改）。</p>
+      </div>
+    </div>
+
+    <div id="adminPanel" hidden>
+      <div class="card">
+        <div class="row-between">
+          <h3>AI 模型配置</h3>
+          <button class="btn ghost small" id="adminLogoutBtn">退出登录</button>
+        </div>
+        <label>GitHub 仓库（用于存放书店目录与书籍，格式 owner/repo）
+          <input type="text" id="cfgRepo" class="input" placeholder="your-name/novelist-store">
+        </label>
+        <label>GitHub Personal Access Token (repo 权限)
+          <input type="password" id="cfgToken" class="input" placeholder="ghp_xxx">
+        </label>
+        <label>AI API Base URL
+          <input type="text" id="cfgAiBase" class="input" placeholder="https://api.openai.com/v1">
+        </label>
+        <label>AI API Key
+          <input type="password" id="cfgAiKey" class="input" placeholder="sk-xxx">
+        </label>
+        <label>模型名称
+          <input type="text" id="cfgAiModel" class="input" placeholder="gpt-4o-mini">
+        </label>
+        <button class="btn primary" id="saveCfgBtn">保存配置</button>
+        <span class="saved-ok" id="cfgSaved" hidden>✓ 已保存</span>
+      </div>
+
+      <div class="card">
+        <h3>生成小说（AI）</h3>
+        <div class="gen-form">
+          <label>书名
+            <input type="text" id="genTitle" class="input" placeholder="给这本书起个名字">
+          </label>
+          <label>题材 / 一句话设定
+            <input type="text" id="genPrompt" class="input" placeholder="例：一个失忆的剑客在雪国寻找自己的过去">
+          </label>
+          <label>篇幅
+            <select id="genLength" class="input">
+              <option value="800">短篇（约 800 字）</option>
+              <option value="1500" selected>中篇（约 1500 字）</option>
+              <option value="3000">长篇片段（约 3000 字）</option>
+            </select>
+          </label>
+          <button class="btn primary" id="genBtn">✨ 让 AI 写一章</button>
+        </div>
+        <div id="genStatus" class="hint small"></div>
+        <div class="editor-wrap" id="editorWrap" hidden>
+          <label>正文（可编辑）</label>
+          <textarea id="genBody" class="textarea" rows="12"></textarea>
+
+          <label>小说封面（可不上传，默认占位图）</label>
+          <input type="file" id="coverInput" accept="image/*" class="input">
+          <div class="cover-preview" id="coverPreview" hidden>
+            <img id="coverImg" alt="封面预览">
+          </div>
+
+          <label>最终书名（重命名后上传）
+            <input type="text" id="finalTitle" class="input" placeholder="上传到书店的书名">
+          </label>
+          <label>作者署名
+            <input type="text" id="finalAuthor" class="input" placeholder="管理员">
+          </label>
+          <label class="check">
+            <input type="checkbox" id="encToggle"> 导出为加密小说（.vxs），导入时需密码
+          </label>
+          <div id="encPwWrap" hidden>
+            <label>加密密码
+              <input type="password" id="encPw" class="input" placeholder="给读者的解密密码">
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="downloadXsBtn">⬇ 导出 .xs</button>
+            <button class="btn ghost" id="downloadVxsBtn">⬇ 导出 .vxs</button>
+            <button class="btn primary" id="uploadBtn">🚀 上传到书店（GitHub）</button>
+          </div>
+          <div id="uploadStatus" class="hint small"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- 阅读器弹窗 -->
+<div class="modal" id="readerModal" hidden>
+  <div class="modal-box reader-box">
+    <div class="modal-head">
+      <h3 id="readerTitle">书名</h3>
+      <button class="btn ghost small" id="readerClose">关闭</button>
+    </div>
+    <div class="reader-body" id="readerBody"></div>
+    <div class="modal-foot">
+      <button class="btn ghost small" id="readerExport">导出 .xs</button>
+      <button class="btn danger small" id="readerDelete">从书架删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- 隐藏的文件输入 -->
+<input type="file" id="filePicker" accept=".xs,.vxs" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>

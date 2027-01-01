@@ -1,0 +1,13 @@
+{
+  "books": [
+    {
+      "id": "sample1",
+      "title": "雪国残剑",
+      "author": "示例作者",
+      "cover": null,
+      "enc": false,
+      "file": "sample1.xs",
+      "uploadedAt": "2027-01-01T00:00:00.000Z"
+    }
+  ]
+}
