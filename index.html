@@ -162,8 +162,8 @@
           <label>一句话设定 / 灵感
             <input type="text" id="genPrompt" class="input" placeholder="例：一个失忆的剑客在雪国寻找自己的过去（可留空）">
           </label>
-          <label>前文参考（可选）：导入上一章 / 已有正文，让 AI 先读完再写，风格更统一，也可作续写
-            <input type="file" id="prevInput" accept=".xs,.vxs,.txt" class="input">
+          <label>前文参考（可选）：导入上一章(.zj)/整本书(.xs)/加密文件，让 AI 先读完再写，风格更统一，也可作续写
+            <input type="file" id="prevInput" accept=".xs,.vxs,.zj,.vzj,.txt" class="input">
           </label>
           <div id="prevInfo" class="hint small" hidden></div>
 
@@ -199,9 +199,11 @@
             </label>
           </div>
           <div class="btn-row">
-            <button class="btn ghost" id="downloadXsBtn">⬇ 导出 .xs</button>
-            <button class="btn ghost" id="downloadVxsBtn">⬇ 导出 .vxs</button>
-            <button class="btn primary" id="uploadBtn">🚀 上传到书店（GitHub）</button>
+            <button class="btn ghost" id="downloadXsBtn">⬇ 导出整本书 .xs</button>
+            <button class="btn ghost" id="downloadZjBtn">⬇ 导出本章 .zj</button>
+            <button class="btn ghost" id="downloadVxsBtn">🔒 加密导出 .vxs</button>
+            <button class="btn ghost" id="downloadVzjBtn">🔒 加密本章 .vzj</button>
+            <button class="btn primary" id="uploadBtn">🚀 上传到书店</button>
           </div>
           <div id="uploadStatus" class="hint small"></div>
         </div>

@@ -167,7 +167,7 @@ document.getElementById('readerExport').onclick = () => {
   downloadFile(b.title + '.xs', buildXs(b));
 };
 
-/* ---------- .xs / .vxs 文件构建 ---------- */
+/* ---------- .xs/.vxs（整本书，含封面）与 .zj/.vzj（单章，纯文字）构建 ---------- */
 function buildXs(book) {
   return JSON.stringify({
     fmt: 'xs', ver: 1, title: book.title, author: book.author || '佚名',
@@ -180,6 +180,21 @@ async function buildVxs(book, password) {
     fmt: 'vxs', ver: 1, title: book.title, author: book.author || '佚名',
     cover: book.cover || null, enc: true, bodyCipher: body, exportedAt: new Date().toISOString(),
   }, null, 2);
+}
+/* 单章文件：只有一章正文，无封面、无作者等元数据 */
+function buildZj(chapterText) {
+  return JSON.stringify({ fmt: 'zj', ver: 1, body: chapterText || '', exportedAt: new Date().toISOString() }, null, 2);
+}
+async function buildVzj(chapterText, password) {
+  const cipher = await encryptText(chapterText || '', password);
+  return JSON.stringify({ fmt: 'vzj', ver: 1, enc: true, bodyCipher: cipher, exportedAt: new Date().toISOString() }, null, 2);
+}
+
+/* 从当前草稿正文里取「最后一章」作为单章导出内容 */
+function lastChapterText() {
+  const body = document.getElementById('genBody').value || '';
+  const chs = body.split(/(?=^\s*第[\d一二三四五六七八九十百零]+[章节回卷]\s*$)/m);
+  return chs.length > 1 ? chs[chs.length - 1].trim() : body.trim();
 }
 
 /* WebCrypto 加解密（PBKDF2 + AES-GCM） */
@@ -405,17 +420,24 @@ document.getElementById('prevInput').onchange = async (e) => {
   const info = document.getElementById('prevInfo');
   try {
     let text = await file.text();
-    if (file.name.endsWith('.xs') || file.name.endsWith('.vxs')) {
+    if (/\.(xs|vxs)$/.test(file.name)) {
       const data = JSON.parse(text);
       if (data.fmt === 'xs') text = data.body || '';
       else if (data.fmt === 'vxs') {
-        const pw = prompt('该前文是加密小说，请输入密码：');
+        const pw = prompt('该前文是加密整本书(.vxs)，请输入密码：');
+        text = pw ? await decryptText(data.bodyCipher, pw) : '';
+      }
+    } else if (/\.(zj|vzj)$/.test(file.name)) {
+      const data = JSON.parse(text);
+      if (data.fmt === 'zj') text = data.body || '';
+      else if (data.fmt === 'vzj') {
+        const pw = prompt('该前文是加密单章(.vzj)，请输入密码：');
         text = pw ? await decryptText(data.bodyCipher, pw) : '';
       }
     }
     state.prevText = text;
     info.hidden = false;
-    info.textContent = `✓ 已载入前文 ${text.length} 字，AI 将参考其风格${file.name.endsWith('.txt') ? '' : '并可续写'}`;
+    info.textContent = `✓ 已载入前文 ${text.length} 字，AI 将参考其风格并续写`;
   } catch { info.hidden = false; info.textContent = '✗ 前文读取失败'; }
 };
 
@@ -551,7 +573,7 @@ function currentDraftBook() {
   };
 }
 
-/* 导出 .xs / .vxs */
+/* 导出：整本书 .xs/.vxs + 单章 .zj/.vzj */
 document.getElementById('downloadXsBtn').onclick = () => {
   const b = currentDraftBook();
   downloadFile(b.title + '.xs', buildXs(b));
@@ -561,6 +583,16 @@ document.getElementById('downloadVxsBtn').onclick = async () => {
   const pw = document.getElementById('encPw').value;
   if (!pw) return alert('请先设置加密密码');
   downloadFile(b.title + '.vxs', await buildVxs(b, pw));
+};
+document.getElementById('downloadZjBtn').onclick = () => {
+  const title = document.getElementById('finalTitle').value.trim() || 'chapter';
+  downloadFile(title + '-单章.zj', buildZj(lastChapterText()));
+};
+document.getElementById('downloadVzjBtn').onclick = async () => {
+  const title = document.getElementById('finalTitle').value.trim() || 'chapter';
+  const pw = document.getElementById('encPw').value;
+  if (!pw) return alert('请先设置加密密码');
+  downloadFile(title + '-单章.vzj', await buildVzj(lastChapterText(), pw));
 };
 
 /* ---------- 上传到 GitHub 书店 ---------- */
