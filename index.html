@@ -105,15 +105,50 @@
           <label>书名
             <input type="text" id="genTitle" class="input" placeholder="给这本书起个名字">
           </label>
-          <label>题材 / 一句话设定
-            <input type="text" id="genPrompt" class="input" placeholder="例：一个失忆的剑客在雪国寻找自己的过去">
+          <label>小说类型
+            <select id="genType" class="input">
+              <option value="都市小说">都市小说</option>
+              <option value="武侠小说">武侠小说</option>
+              <option value="宫斗小说">宫斗小说</option>
+              <option value="系统小说">系统小说</option>
+              <option value="玄幻小说">玄幻小说</option>
+              <option value="仙侠小说">仙侠小说</option>
+              <option value="科幻小说">科幻小说</option>
+              <option value="悬疑小说">悬疑小说</option>
+              <option value="言情小说">言情小说</option>
+              <option value="历史小说">历史小说</option>
+              <option value="穿越小说">穿越小说</option>
+              <option value="网游小说">网游小说</option>
+              <option value="末世小说">末世小说</option>
+              <option value="校园小说">校园小说</option>
+            </select>
           </label>
-          <label>篇幅
+          <label>篇幅类型
+            <select id="genLengthType" class="input">
+              <option value="short">短篇小说（单篇完结）</option>
+              <option value="long" selected>长篇小说（分部连载）</option>
+            </select>
+          </label>
+          <div id="partWrap">
+            <label>写作分部（长篇）
+              <select id="genPart" class="input">
+                <option value="第1部" selected>先写第1部</option>
+                <option value="第2部">第2部</option>
+                <option value="第3部">第3部</option>
+                <option value="第4部">第4部</option>
+                <option value="第5部">第5部</option>
+              </select>
+            </label>
+          </div>
+          <label>篇幅字数
             <select id="genLength" class="input">
               <option value="800">短篇（约 800 字）</option>
-              <option value="1500" selected>中篇（约 1500 字）</option>
-              <option value="3000">长篇片段（约 3000 字）</option>
+              <option value="1500" selected>常规章节（约 1500 字）</option>
+              <option value="3000">加长章节（约 3000 字）</option>
             </select>
+          </label>
+          <label>一句话设定 / 灵感
+            <input type="text" id="genPrompt" class="input" placeholder="例：一个失忆的剑客在雪国寻找自己的过去（可留空）">
           </label>
           <button class="btn primary" id="genBtn">✨ 让 AI 写一章</button>
         </div>

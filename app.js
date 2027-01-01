@@ -327,17 +327,35 @@ document.getElementById('coverInput').onchange = (e) => {
   reader.readAsDataURL(file);
 };
 
+/* 篇幅类型切换：短篇时隐藏「分部」选择 */
+document.getElementById('genLengthType').onchange = (e) => {
+  document.getElementById('partWrap').hidden = (e.target.value === 'short');
+};
+
 /* AI 生成小说（OpenAI 兼容接口） */
 document.getElementById('genBtn').onclick = async () => {
   const title = document.getElementById('genTitle').value.trim();
   const prompt = document.getElementById('genPrompt').value.trim();
+  const type = document.getElementById('genType').value;
+  const lenType = document.getElementById('genLengthType').value;
+  const part = document.getElementById('genPart').value;
   const len = document.getElementById('genLength').value;
   const status = document.getElementById('genStatus');
-  if (!title || !prompt) return alert('请填写书名和题材设定');
+  if (!title) return alert('请填写书名');
   if (!state.cfg.aiBase || !state.cfg.aiKey || !state.cfg.aiModel)
     return alert('请先在上方保存 AI 模型配置（Base URL / Key / 模型名）');
 
-  status.textContent = 'AI 正在写作中…';
+  /* 根据类型与篇幅拼装写作指令 */
+  const lenLabel = lenType === 'short' ? '短篇完结' : `长篇连载（${part}）`;
+  const systemContent = `你是一位擅长写「${type}」的中文小说作家。请写一篇${lenLabel}的小说，约 ${len} 字，文风贴合${type}特点，文笔优美，只输出正文，不要额外说明。`;
+  const userContent =
+    `书名：《${title}》\n类型：${type}\n篇幅：${lenLabel}` +
+    (prompt ? `\n设定/灵感：${prompt}` : '') +
+    (lenType === 'short'
+      ? '\n请写成一个结构完整、有开头有结尾的短篇。'
+      : `\n这是本书的${part}，请写该部分的开篇章节，为后续情节埋下伏笔。`);
+
+  status.textContent = `AI 正在创作${type}·${lenLabel}…`;
   try {
     const res = await fetch(state.cfg.aiBase.replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
@@ -345,8 +363,8 @@ document.getElementById('genBtn').onclick = async () => {
       body: JSON.stringify({
         model: state.cfg.aiModel,
         messages: [
-          { role: 'system', content: '你是一位中文小说作家。请根据设定写一章完整的小说正文，约 ' + len + ' 字，文笔优美，只输出正文。' },
-          { role: 'user', content: `书名：${title}\n设定：${prompt}\n请写第一章。` },
+          { role: 'system', content: systemContent },
+          { role: 'user', content: userContent },
         ],
       }),
     });
@@ -354,9 +372,10 @@ document.getElementById('genBtn').onclick = async () => {
     const data = await res.json();
     const body = data.choices?.[0]?.message?.content || '';
     document.getElementById('genBody').value = body;
-    document.getElementById('finalTitle').value = title;
+    /* 默认最终书名：长篇自动带上分部标识 */
+    document.getElementById('finalTitle').value = lenType === 'short' ? title : `${title}·${part}`;
     document.getElementById('editorWrap').hidden = false;
-    status.textContent = '✓ 生成完成，可在下方编辑、上传封面并重命名。';
+    status.textContent = `✓ 已生成${type}（${lenLabel}），可在下方编辑、上传封面并重命名。`;
   } catch (err) {
     status.textContent = '生成失败：' + err.message + '（可检查 AI 配置或稍后重试）';
   }
