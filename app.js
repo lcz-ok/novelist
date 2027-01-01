@@ -7,6 +7,7 @@
 
 const ADMIN_USER = 'Lczdyx2026@163.com';
 const ADMIN_PASS = 'abg13579';
+const AUTHOR_NAME = '刘宸至'; // 所有小说的统一作者
 const STORE_BRANCH = 'main';
 
 /* ---------- 工具：本地存储 ---------- */
@@ -109,7 +110,17 @@ function splitChapters(body) {
   return chapters.length ? chapters : [body || '（空）'];
 }
 
-function openBook(book) {
+async function openBook(book) {
+  // 加密书：打开查看时才输入密码解密
+  if (book.enc && book.bodyCipher) {
+    const pw = prompt(`《${book.title}》是加密小说，请输入查看密码：`);
+    if (pw === null) return;
+    try {
+      book.body = await decryptText(book.bodyCipher, pw);
+    } catch {
+      return alert('密码错误，无法打开这本加密小说');
+    }
+  }
   state.currentBook = book;
   document.getElementById('readerBookName').textContent = book.title;
   // 章节下拉
@@ -170,14 +181,14 @@ document.getElementById('readerExport').onclick = () => {
 /* ---------- .xs/.vxs（整本书，含封面）与 .zj/.vzj（单章，纯文字）构建 ---------- */
 function buildXs(book) {
   return JSON.stringify({
-    fmt: 'xs', ver: 1, title: book.title, author: book.author || '佚名',
+    fmt: 'xs', ver: 1, title: book.title, author: book.author || AUTHOR_NAME,
     cover: book.cover || null, body: book.body || '', enc: false, exportedAt: new Date().toISOString(),
   }, null, 2);
 }
 async function buildVxs(book, password) {
   const body = await encryptText(book.body || '', password);
   return JSON.stringify({
-    fmt: 'vxs', ver: 1, title: book.title, author: book.author || '佚名',
+    fmt: 'vxs', ver: 1, title: book.title, author: book.author || AUTHOR_NAME,
     cover: book.cover || null, enc: true, bodyCipher: body, exportedAt: new Date().toISOString(),
   }, null, 2);
 }
@@ -221,7 +232,7 @@ async function decryptText(cipher, password) {
   return new TextDecoder().decode(pt);
 }
 
-/* ---------- 导入（.xs / .vxs） ---------- */
+/* ---------- 导入（.xs / .vxs）：加密书不解密，存下密文，查看时再输密码 ---------- */
 document.getElementById('importBtn').onclick = () => document.getElementById('filePicker').click();
 document.getElementById('filePicker').onchange = async (e) => {
   const file = e.target.files[0];
@@ -231,14 +242,10 @@ document.getElementById('filePicker').onchange = async (e) => {
   let data;
   try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs 文件'); }
   if (data.fmt === 'xs') {
-    importToShelf(data);
+    importToShelf({ ...data, body: data.body || '' });
   } else if (data.fmt === 'vxs') {
-    const pw = prompt(`《${data.title}》是加密小说，请输入解密密码：`);
-    if (pw === null) return;
-    try {
-      const body = await decryptText(data.bodyCipher, pw);
-      importToShelf({ ...data, body });
-    } catch { alert('密码错误，无法导入该加密小说'); }
+    // 加密书：直接存密文，不解密；打开阅读器时再要密码
+    importToShelf({ title: data.title, author: data.author, cover: data.cover, bodyCipher: data.bodyCipher, enc: true });
   } else {
     alert('无法识别的文件格式');
   }
@@ -247,12 +254,13 @@ document.getElementById('filePicker').onchange = async (e) => {
 function importToShelf(data) {
   const id = 'b_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   state.shelf.push({
-    id, title: data.title || '未命名', author: data.author || '佚名',
-    cover: data.cover || null, body: data.body || '', enc: !!data.enc, addedAt: Date.now(),
+    id, title: data.title || '未命名', author: data.author || AUTHOR_NAME,
+    cover: data.cover || null, body: data.body || '', bodyCipher: data.bodyCipher || null,
+    enc: !!data.enc, addedAt: Date.now(),
   });
   saveShelf(); renderShelf();
   switchView('shelf');
-  alert(`已导入《${data.title}》到书架`);
+  alert(`已导入《${data.title}》到书架${data.enc ? '（加密书，打开时需输入密码）' : ''}`);
 }
 
 function downloadFile(name, content) {
@@ -328,12 +336,8 @@ async function downloadBook(b) {
     if (data.fmt === 'xs') {
       importToShelf({ ...b, body: data.body });
     } else if (data.fmt === 'vxs') {
-      const pw = prompt(`《${b.title}》是加密小说，请输入解密密码：`);
-      if (pw === null) return;
-      try {
-        const body = await decryptText(data.bodyCipher, pw);
-        importToShelf({ ...b, body, enc: true });
-      } catch { alert('密码错误，无法导入该加密小说'); }
+      // 加密书：存密文，打开查看时再输密码
+      importToShelf({ ...b, bodyCipher: data.bodyCipher, enc: true });
     } else alert('书籍数据损坏');
   } catch (err) { alert('下载失败：' + err.message); }
 }
@@ -567,7 +571,7 @@ document.getElementById('encToggle').onchange = (e) => {
 function currentDraftBook() {
   return {
     title: document.getElementById('finalTitle').value.trim() || '未命名',
-    author: document.getElementById('finalAuthor').value.trim() || '管理员',
+    author: document.getElementById('finalAuthor').value.trim() || AUTHOR_NAME,
     cover: state.coverDataUrl,
     body: document.getElementById('genBody').value,
   };
