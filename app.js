@@ -419,7 +419,7 @@ document.getElementById('prevInput').onchange = async (e) => {
   } catch { info.hidden = false; info.textContent = '✗ 前文读取失败'; }
 };
 
-/* AI 生成小说（OpenAI 兼容接口） */
+/* AI 生成小说：支持一次连写多章，逐章生成并自动衔接 */
 document.getElementById('genBtn').onclick = async () => {
   const title = document.getElementById('genTitle').value.trim();
   const prompt = document.getElementById('genPrompt').value.trim();
@@ -428,55 +428,60 @@ document.getElementById('genBtn').onclick = async () => {
   const part = document.getElementById('genPart').value;
   const len = parseInt(document.getElementById('genLength').value) || 1500;
   const chapters = parseInt(document.getElementById('genChapters').value) || 10;
-  const chapterNo = parseInt(document.getElementById('genChapterNo').value) || 1;
+  const startNo = parseInt(document.getElementById('genChapterNo').value) || 1;
+  const writeCount = Math.min(parseInt(document.getElementById('genWriteCount').value) || 1, chapters - startNo + 1, 50);
   const status = document.getElementById('genStatus');
   if (!title) return alert('请填写书名');
   if (!state.cfg.aiKey) return alert('请先在①配置AI里填写智谱 API Key');
 
-  /* 拼装写作指令：精确控制字数 ±50，标明全书章节进度 */
+  const base = (state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '');
+  const model = state.cfg.aiModel || DEFAULT_AI_MODEL;
   const lenLabel = lenType === 'short' ? '短篇完结' : `长篇连载（${part}）`;
-  const systemContent =
-    `你是一位擅长写「${type}」的中文小说作家。请写${lenLabel}的一章，` +
-    `正文长度必须严格控制在 ${len} 字（允许误差不超过 ±50 字），不要写任何与小说正文无关的说明、标题或后记，只输出纯正文。`;
-  const userContent =
-    `书名：《${title}》\n类型：${type}\n` +
-    (lenType === 'long' ? `全书规划共 ${chapters} 章，当前写第 ${chapterNo} / ${chapters} 章（${part}）。\n` : '本书为单篇完结。\n') +
-    `本章目标字数：${len} 字（误差 ≤50）。\n` +
-    (prompt ? `设定/灵感：${prompt}\n` : '') +
-    (lenType === 'short'
-      ? '请写成结构完整、有开头有结尾的短篇。'
-      : '请写好本章内容，并为前后章节做好情节衔接与铺垫。');
 
-  status.textContent = `AI 正在创作${type}·第${chapterNo}章（目标 ${len} 字）…`;
-  /* 构建消息：若有前文，则先让 AI 读前文保持风格/续写 */
-  const messages = [
-    { role: 'system', content: systemContent },
-    { role: 'user', content: userContent },
-  ];
-  if (state.prevText) {
-    messages.unshift({
-      role: 'system',
-      content: '以下是本书前文，请先通读，模仿其文风、人称与叙事节奏来写新内容；若前文末尾留有情节，请自然续写。前文：\n' + state.prevText.slice(-3000),
-    });
-  }
-  try {
-    const res = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/chat/completions', {
+  async function writeOne(chNo, prevChapter) {
+    const systemContent =
+      `你是一位擅长写「${type}」的中文小说作家。请写${lenLabel}的第${chNo}章，` +
+      `正文长度严格控制在 ${len} 字（误差 ≤50 字），只输出纯正文，不要写章节标题、说明或后记。`;
+    const userContent =
+      `书名：《${title}》\n类型：${type}\n` +
+      (lenType === 'long' ? `全书规划共 ${chapters} 章，本次写第 ${chNo} / ${chapters} 章。\n` : '本书为单篇完结。\n') +
+      `本章目标字数：${len} 字（误差 ≤50）。\n` +
+      (prompt ? `设定/灵感：${prompt}\n` : '');
+    const messages = [
+      { role: 'system', content: systemContent },
+      { role: 'user', content: userContent },
+    ];
+    if (state.prevText) messages.unshift({ role: 'system', content: '本书前文（请模仿其文风与人称）：\n' + state.prevText.slice(-2000) });
+    if (prevChapter) messages.unshift({ role: 'system', content: '上一章正文末尾（请自然续写衔接，不要重复）：\n' + prevChapter.slice(-1200) });
+    const res = await fetch(base + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
-      body: JSON.stringify({
-        model: state.cfg.aiModel || DEFAULT_AI_MODEL,
-        messages,
-      }),
+      body: JSON.stringify({ model, messages }),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    const body = data.choices?.[0]?.message?.content || '';
-    document.getElementById('genBody').value = body;
-    const actual = body.replace(/\s/g, '').length;
+    return data.choices?.[0]?.message?.content?.trim() || '';
+  }
+
+  const allParts = [];
+  let prevChapter = '';
+  try {
+    for (let i = 0; i < writeCount; i++) {
+      const chNo = startNo + i;
+      status.textContent = `AI 正在写第 ${chNo} / ${startNo + writeCount - 1} 章（目标 ${len} 字）…`;
+      // 让界面刷新一下再发请求
+      await new Promise(r => setTimeout(r, 50));
+      const text = await writeOne(chNo, prevChapter);
+      allParts.push(`第${chNo}章\n\n${text}`);
+      prevChapter = text;
+      document.getElementById('genBody').value = allParts.join('\n\n');
+      document.getElementById('editorWrap').hidden = false;
+    }
+    const full = allParts.join('\n\n');
+    const actual = full.replace(/\s/g, '').length;
     document.getElementById('finalTitle').value =
-      lenType === 'short' ? title : `${title}·${part}·第${chapterNo}章`;
-    document.getElementById('editorWrap').hidden = false;
-    status.textContent = `✓ 已生成（实际约 ${actual} 字 / 目标 ${len} 字），可在下方编辑、生成封面并重命名。`;
+      lenType === 'short' ? title : (writeCount > 1 ? `${title}·${part}·第${startNo}-${startNo + writeCount - 1}章` : `${title}·${part}·第${startNo}章`);
+    status.textContent = `✓ 完成 ${writeCount} 章，共约 ${actual} 字。可在下方编辑、生成封面并重命名。`;
   } catch (err) {
     status.textContent = '生成失败：' + err.message + '（请检查智谱 API Key 是否正确）';
   }
