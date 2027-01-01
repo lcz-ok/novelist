@@ -24,14 +24,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Install Linux deps
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools rpm 2>/dev/null || true
       - name: Install deps
         run: npm install
       - name: Build (${{ matrix.platform }})
-        uses: samuelmeuli/action-electron-builder@v1
-        with:
-          platform: ${{ matrix.platform }}
-          release: false
-          github_token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --${{ matrix.platform }} --publish never
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -39,10 +42,9 @@ jobs:
           path: |
             dist/*.exe
             dist/*.dmg
-            dist/*.yml
-            dist/*.zip
             dist/*.AppImage
             dist/*.deb
+            dist/*.zip
 
   release:
     needs: build
