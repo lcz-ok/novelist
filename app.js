@@ -267,17 +267,24 @@ async function downloadBook(b) {
 }
 
 /* ---------- 管理员 ---------- */
+const DEFAULT_AI_BASE = 'https://open.bigmodel.cn/api/paas/v4';
+const DEFAULT_AI_MODEL = 'glm-4.7-flash';
+const DEFAULT_IMG_MODEL = 'cogview-3-flash';
+
 function renderAdmin() {
   document.getElementById('adminLogin').hidden = state.isAdmin;
   document.getElementById('adminPanel').hidden = !state.isAdmin;
-  if (state.isAdmin) {
-    document.getElementById('cfgRepo').value = state.cfg.repo || '';
-    document.getElementById('cfgToken').value = state.cfg.token || '';
-    document.getElementById('cfgAiBase').value = state.cfg.aiBase || '';
-    document.getElementById('cfgAiKey').value = state.cfg.aiKey || '';
-    document.getElementById('cfgAiModel').value = state.cfg.aiModel || '';
-  }
+  if (state.isAdmin) fillCfgForm();
   refreshUserChip();
+}
+
+function fillCfgForm() {
+  document.getElementById('cfgRepo').value = state.cfg.repo || '';
+  document.getElementById('cfgToken').value = state.cfg.token || '';
+  document.getElementById('cfgAiBase').value = state.cfg.aiBase || DEFAULT_AI_BASE;
+  document.getElementById('cfgAiKey').value = state.cfg.aiKey || '';
+  document.getElementById('cfgAiModel').value = state.cfg.aiModel || DEFAULT_AI_MODEL;
+  document.getElementById('cfgImgModel').value = state.cfg.imgModel || DEFAULT_IMG_MODEL;
 }
 
 document.getElementById('adminLoginBtn').onclick = () => {
@@ -303,11 +310,13 @@ document.getElementById('saveCfgBtn').onclick = () => {
   state.cfg = {
     repo: document.getElementById('cfgRepo').value.trim(),
     token: document.getElementById('cfgToken').value.trim(),
-    aiBase: document.getElementById('cfgAiBase').value.trim(),
+    aiBase: document.getElementById('cfgAiBase').value.trim() || 'https://open.bigmodel.cn/api/paas/v4',
     aiKey: document.getElementById('cfgAiKey').value.trim(),
-    aiModel: document.getElementById('cfgAiModel').value.trim(),
+    aiModel: document.getElementById('cfgAiModel').value.trim() || 'glm-4.7-flash',
+    imgModel: document.getElementById('cfgImgModel').value.trim() || 'cogview-3-flash',
   };
   saveCfg();
+  fillCfgForm();
   const ok = document.getElementById('cfgSaved');
   ok.hidden = false;
   setTimeout(() => ok.hidden = true, 1500);
@@ -339,29 +348,34 @@ document.getElementById('genBtn').onclick = async () => {
   const type = document.getElementById('genType').value;
   const lenType = document.getElementById('genLengthType').value;
   const part = document.getElementById('genPart').value;
-  const len = document.getElementById('genLength').value;
+  const len = parseInt(document.getElementById('genLength').value) || 1500;
+  const chapters = parseInt(document.getElementById('genChapters').value) || 10;
+  const chapterNo = parseInt(document.getElementById('genChapterNo').value) || 1;
   const status = document.getElementById('genStatus');
   if (!title) return alert('请填写书名');
-  if (!state.cfg.aiBase || !state.cfg.aiKey || !state.cfg.aiModel)
-    return alert('请先在上方保存 AI 模型配置（Base URL / Key / 模型名）');
+  if (!state.cfg.aiKey) return alert('请先在①配置AI里填写智谱 API Key');
 
-  /* 根据类型与篇幅拼装写作指令 */
+  /* 拼装写作指令：精确控制字数 ±50，标明全书章节进度 */
   const lenLabel = lenType === 'short' ? '短篇完结' : `长篇连载（${part}）`;
-  const systemContent = `你是一位擅长写「${type}」的中文小说作家。请写一篇${lenLabel}的小说，约 ${len} 字，文风贴合${type}特点，文笔优美，只输出正文，不要额外说明。`;
+  const systemContent =
+    `你是一位擅长写「${type}」的中文小说作家。请写${lenLabel}的一章，` +
+    `正文长度必须严格控制在 ${len} 字（允许误差不超过 ±50 字），不要写任何与小说正文无关的说明、标题或后记，只输出纯正文。`;
   const userContent =
-    `书名：《${title}》\n类型：${type}\n篇幅：${lenLabel}` +
-    (prompt ? `\n设定/灵感：${prompt}` : '') +
+    `书名：《${title}》\n类型：${type}\n` +
+    (lenType === 'long' ? `全书规划共 ${chapters} 章，当前写第 ${chapterNo} / ${chapters} 章（${part}）。\n` : '本书为单篇完结。\n') +
+    `本章目标字数：${len} 字（误差 ≤50）。\n` +
+    (prompt ? `设定/灵感：${prompt}\n` : '') +
     (lenType === 'short'
-      ? '\n请写成一个结构完整、有开头有结尾的短篇。'
-      : `\n这是本书的${part}，请写该部分的开篇章节，为后续情节埋下伏笔。`);
+      ? '请写成结构完整、有开头有结尾的短篇。'
+      : '请写好本章内容，并为前后章节做好情节衔接与铺垫。');
 
-  status.textContent = `AI 正在创作${type}·${lenLabel}…`;
+  status.textContent = `AI 正在创作${type}·第${chapterNo}章（目标 ${len} 字）…`;
   try {
-    const res = await fetch(state.cfg.aiBase.replace(/\/$/, '') + '/chat/completions', {
+    const res = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
       body: JSON.stringify({
-        model: state.cfg.aiModel,
+        model: state.cfg.aiModel || DEFAULT_AI_MODEL,
         messages: [
           { role: 'system', content: systemContent },
           { role: 'user', content: userContent },
@@ -372,12 +386,42 @@ document.getElementById('genBtn').onclick = async () => {
     const data = await res.json();
     const body = data.choices?.[0]?.message?.content || '';
     document.getElementById('genBody').value = body;
-    /* 默认最终书名：长篇自动带上分部标识 */
-    document.getElementById('finalTitle').value = lenType === 'short' ? title : `${title}·${part}`;
+    const actual = body.replace(/\s/g, '').length;
+    document.getElementById('finalTitle').value =
+      lenType === 'short' ? title : `${title}·${part}·第${chapterNo}章`;
     document.getElementById('editorWrap').hidden = false;
-    status.textContent = `✓ 已生成${type}（${lenLabel}），可在下方编辑、上传封面并重命名。`;
+    status.textContent = `✓ 已生成（实际约 ${actual} 字 / 目标 ${len} 字），可在下方编辑、生成封面并重命名。`;
   } catch (err) {
-    status.textContent = '生成失败：' + err.message + '（可检查 AI 配置或稍后重试）';
+    status.textContent = '生成失败：' + err.message + '（请检查智谱 API Key 是否正确）';
+  }
+};
+
+/* AI 生成封面（cogview-3-flash） */
+document.getElementById('genCoverBtn').onclick = async () => {
+  const title = document.getElementById('finalTitle').value.trim() || document.getElementById('genTitle').value.trim();
+  const type = document.getElementById('genType').value;
+  const status = document.getElementById('coverGenStatus');
+  if (!state.cfg.aiKey) return alert('请先在①配置AI里填写智谱 API Key');
+  status.textContent = 'AI 正在生成封面…';
+  try {
+    const prompt = `一张${type}小说封面图，书名《${title}》，竖版书籍封面构图，唯美、有氛围感，不要出现真实文字。`;
+    const res = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/images/generations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
+      body: JSON.stringify({ model: state.cfg.imgModel || DEFAULT_IMG_MODEL, prompt, size: '768x1024' }),
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const url = data.data?.[0]?.url;
+    if (!url) throw new Error('未返回图片');
+    /* 转成 dataURL 以便打包进 .xs 文件 */
+    const blob = await (await fetch(url)).blob();
+    state.coverDataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+    document.getElementById('coverImg').src = state.coverDataUrl;
+    document.getElementById('coverPreview').hidden = false;
+    status.textContent = '✓ 封面已生成';
+  } catch (err) {
+    status.textContent = '封面生成失败：' + err.message;
   }
 };
 

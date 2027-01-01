@@ -93,6 +93,9 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--text)}
 .manage-title{flex:1;font-size:14px;font-weight:600}
 .manage-meta{font-size:12px;color:var(--muted)}
 
+.adv{margin-top:12px;background:var(--panel2);border-radius:10px;padding:10px 14px}
+.adv summary{cursor:pointer;font-size:13px;color:var(--muted)}
+
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;
   align-items:flex-end;justify-content:center;z-index:50;padding:0}
 .modal[hidden]{display:none}
