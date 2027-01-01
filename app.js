@@ -268,7 +268,7 @@ async function downloadBook(b) {
 
 /* ---------- 管理员 ---------- */
 const DEFAULT_AI_BASE = 'https://open.bigmodel.cn/api/paas/v4';
-const DEFAULT_AI_MODEL = 'glm-4.7-flash';
+const DEFAULT_AI_MODEL = 'glm-4.5-flash';
 const DEFAULT_IMG_MODEL = 'cogview-3-flash';
 
 function renderAdmin() {
@@ -279,8 +279,6 @@ function renderAdmin() {
 }
 
 function fillCfgForm() {
-  document.getElementById('cfgRepo').value = state.cfg.repo || '';
-  document.getElementById('cfgToken').value = state.cfg.token || '';
   document.getElementById('cfgAiBase').value = state.cfg.aiBase || DEFAULT_AI_BASE;
   document.getElementById('cfgAiKey').value = state.cfg.aiKey || '';
   document.getElementById('cfgAiModel').value = state.cfg.aiModel || DEFAULT_AI_MODEL;
@@ -308,12 +306,12 @@ document.getElementById('adminLogoutBtn').onclick = () => {
 
 document.getElementById('saveCfgBtn').onclick = () => {
   state.cfg = {
-    repo: document.getElementById('cfgRepo').value.trim(),
-    token: document.getElementById('cfgToken').value.trim(),
-    aiBase: document.getElementById('cfgAiBase').value.trim() || 'https://open.bigmodel.cn/api/paas/v4',
+    repo: state.cfg.repo || '',      // 仓库信息以后由代码内置，不在界面显示
+    token: state.cfg.token || '',
+    aiBase: document.getElementById('cfgAiBase').value.trim() || DEFAULT_AI_BASE,
     aiKey: document.getElementById('cfgAiKey').value.trim(),
-    aiModel: document.getElementById('cfgAiModel').value.trim() || 'glm-4.7-flash',
-    imgModel: document.getElementById('cfgImgModel').value.trim() || 'cogview-3-flash',
+    aiModel: document.getElementById('cfgAiModel').value.trim() || DEFAULT_AI_MODEL,
+    imgModel: document.getElementById('cfgImgModel').value.trim() || DEFAULT_IMG_MODEL,
   };
   saveCfg();
   fillCfgForm();
