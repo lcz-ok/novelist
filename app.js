@@ -92,12 +92,69 @@ function bookCard(book, onClick) {
   return el;
 }
 
+/* ---------- 阅读器：全屏正文 + 章节选择 + 左右滑动翻页 ---------- */
+const reader = { pages: [], cur: 0 };
+
+function splitChapters(body) {
+  // 按「第X章」「第X回」分章；没有则整本书为一章
+  const parts = body.split(/(?=^\s*(第[\d一二三四五六七八九十百零]+[章节回卷])\s*)/m);
+  const chapters = [];
+  let buf = '';
+  for (const p of parts) {
+    if (/^\s*第[\d一二三四五六七八九十百零]+[章节回卷]/.test(p) && buf.trim()) {
+      chapters.push(buf); buf = p;
+    } else buf += p;
+  }
+  if (buf.trim()) chapters.push(buf);
+  return chapters.length ? chapters : [body || '（空）'];
+}
+
 function openBook(book) {
   state.currentBook = book;
-  document.getElementById('readerTitle').textContent = book.title;
-  document.getElementById('readerBody').textContent = book.body || '（空）';
+  document.getElementById('readerBookName').textContent = book.title;
+  // 章节下拉
+  const chapters = splitChapters(book.body || '');
+  const sel = document.getElementById('readerChapterSelect');
+  sel.innerHTML = '';
+  chapters.forEach((ch, i) => {
+    const firstLine = ch.trim().split('\n')[0].slice(0, 20) || `第${i + 1}章`;
+    const opt = document.createElement('option');
+    opt.value = i; opt.textContent = firstLine;
+    sel.appendChild(opt);
+  });
+  sel.onchange = () => loadChapter(chapters[sel.value]);
+  loadChapter(chapters[0]);
   document.getElementById('readerModal').hidden = false;
 }
+
+function loadChapter(text) {
+  // 简单按高度分页
+  const container = document.getElementById('readerPages');
+  container.innerHTML = '';
+  reader.pages = [text]; // 单页滚动（一页内上下滑），左右滑动用于章节切换
+  reader.cur = 0;
+  const page = document.createElement('div');
+  page.className = 'reader-page';
+  page.textContent = text;
+  container.appendChild(page);
+  document.getElementById('readerPageInfo').textContent = '';
+}
+
+/* 左右滑动 = 上一章 / 下一章 */
+let touchX = null;
+document.getElementById('readerPages').addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, { passive: true });
+document.getElementById('readerPages').addEventListener('touchend', e => {
+  if (touchX === null) return;
+  const dx = e.changedTouches[0].clientX - touchX;
+  const sel = document.getElementById('readerChapterSelect');
+  if (dx < -60 && sel.value < sel.options.length - 1) sel.value = +sel.value + 1, loadChapter(sel.options[sel.value]._text || currentChapterText(+sel.value));
+  if (dx > 60 && sel.value > 0) sel.value = +sel.value - 1, loadChapter(currentChapterText(+sel.value));
+  touchX = null;
+});
+function currentChapterText(i) {
+  return splitChapters(state.currentBook.body || '')[i] || '';
+}
+
 document.getElementById('readerClose').onclick = () => document.getElementById('readerModal').hidden = true;
 document.getElementById('readerDelete').onclick = () => {
   const b = state.currentBook;
@@ -339,6 +396,29 @@ document.getElementById('genLengthType').onchange = (e) => {
   document.getElementById('partWrap').hidden = (e.target.value === 'short');
 };
 
+/* 前文参考导入（.xs/.vxs/.txt），供 AI 保持风格 / 续写 */
+state.prevText = '';
+document.getElementById('prevInput').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const info = document.getElementById('prevInfo');
+  try {
+    let text = await file.text();
+    if (file.name.endsWith('.xs') || file.name.endsWith('.vxs')) {
+      const data = JSON.parse(text);
+      if (data.fmt === 'xs') text = data.body || '';
+      else if (data.fmt === 'vxs') {
+        const pw = prompt('该前文是加密小说，请输入密码：');
+        text = pw ? await decryptText(data.bodyCipher, pw) : '';
+      }
+    }
+    state.prevText = text;
+    info.hidden = false;
+    info.textContent = `✓ 已载入前文 ${text.length} 字，AI 将参考其风格${file.name.endsWith('.txt') ? '' : '并可续写'}`;
+  } catch { info.hidden = false; info.textContent = '✗ 前文读取失败'; }
+};
+
 /* AI 生成小说（OpenAI 兼容接口） */
 document.getElementById('genBtn').onclick = async () => {
   const title = document.getElementById('genTitle').value.trim();
@@ -368,16 +448,24 @@ document.getElementById('genBtn').onclick = async () => {
       : '请写好本章内容，并为前后章节做好情节衔接与铺垫。');
 
   status.textContent = `AI 正在创作${type}·第${chapterNo}章（目标 ${len} 字）…`;
+  /* 构建消息：若有前文，则先让 AI 读前文保持风格/续写 */
+  const messages = [
+    { role: 'system', content: systemContent },
+    { role: 'user', content: userContent },
+  ];
+  if (state.prevText) {
+    messages.unshift({
+      role: 'system',
+      content: '以下是本书前文，请先通读，模仿其文风、人称与叙事节奏来写新内容；若前文末尾留有情节，请自然续写。前文：\n' + state.prevText.slice(-3000),
+    });
+  }
   try {
     const res = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
       body: JSON.stringify({
         model: state.cfg.aiModel || DEFAULT_AI_MODEL,
-        messages: [
-          { role: 'system', content: systemContent },
-          { role: 'user', content: userContent },
-        ],
+        messages,
       }),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -394,15 +482,36 @@ document.getElementById('genBtn').onclick = async () => {
   }
 };
 
-/* AI 生成封面（cogview-3-flash） */
+/* AI 生成封面（cogview-3-flash）——先根据小说正文内容生成提示词 */
 document.getElementById('genCoverBtn').onclick = async () => {
   const title = document.getElementById('finalTitle').value.trim() || document.getElementById('genTitle').value.trim();
   const type = document.getElementById('genType').value;
+  const body = document.getElementById('genBody').value;
   const status = document.getElementById('coverGenStatus');
   if (!state.cfg.aiKey) return alert('请先在①配置AI里填写智谱 API Key');
-  status.textContent = 'AI 正在生成封面…';
+  status.textContent = 'AI 正在阅读正文并构思封面…';
   try {
-    const prompt = `一张${type}小说封面图，书名《${title}》，竖版书籍封面构图，唯美、有氛围感，不要出现真实文字。`;
+    /* 第一步：让文本模型根据正文提炼封面画面 */
+    let scene = '';
+    if (body.trim()) {
+      const sumRes = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
+        body: JSON.stringify({
+          model: state.cfg.aiModel || DEFAULT_AI_MODEL,
+          messages: [
+            { role: 'system', content: '你是小说封面美术指导。根据给出的小说正文，用一句不超过40字的中文描述最能代表本书意境的封面画面（人物、场景、色调），只输出这句话，不要书名，不要解释。' },
+            { role: 'user', content: `书名：《${title}》\n类型：${type}\n正文开头：\n${body.slice(0, 800)}` },
+          ],
+        }),
+      });
+      if (sumRes.ok) {
+        const sumData = await sumRes.json();
+        scene = sumData.choices?.[0]?.message?.content?.trim() || '';
+      }
+    }
+    const prompt = `一张${type}小说封面，竖版构图，唯美有氛围感，画面：${scene || `书名《${title}》的意境`}，高级插画质感，不要出现任何文字。`;
+    status.textContent = 'AI 正在绘制封面…';
     const res = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/images/generations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
@@ -417,7 +526,7 @@ document.getElementById('genCoverBtn').onclick = async () => {
     state.coverDataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
     document.getElementById('coverImg').src = state.coverDataUrl;
     document.getElementById('coverPreview').hidden = false;
-    status.textContent = '✓ 封面已生成';
+    status.textContent = `✓ 封面已生成（依据正文：${scene.slice(0, 30)}…）`;
   } catch (err) {
     status.textContent = '封面生成失败：' + err.message;
   }
