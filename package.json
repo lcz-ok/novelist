@@ -17,7 +17,7 @@
   "build": {
     "appId": "com.novelist.app",
     "productName": "小说器",
-    "files": ["index.html", "style.css", "app.js", "store/**/*"],
+    "files": ["index.html", "style.css", "app.js", "store/**/*", "electron/**/*"],
     "directories": { "output": "dist" },
     "win": { "target": ["nsis", "portable"] },
     "mac": { "target": ["dmg", "zip"], "category": "public.app-category.books" },
