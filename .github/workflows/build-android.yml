@@ -1,0 +1,71 @@
+name: Build Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Prepare www folder
+        run: |
+          mkdir -p www/store/books
+          cp index.html style.css app.js www/
+          cp store/catalog.json www/store/
+          cp store/books/sample1.xs www/store/books/
+
+      - name: Init Capacitor config (json)
+        run: |
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.novelist.app",
+            "appName": "小说器",
+            "webDir": "www",
+            "server": { "androidScheme": "https" }
+          }
+          JSON
+
+      - name: Install deps
+        run: npm install
+
+      - name: Add Android platform
+        run: npx cap add android
+
+      - name: Sync web assets
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: novelist-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Attach APK to Release
+        uses: svenstaro/upload-release-action@v2
+        with:
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          file: android/app/build/outputs/apk/debug/app-debug.apk
+          asset_name: 小说器-1.0.0-android.apk
+          tag: ${{ github.ref_name }}
+          overwrite: true
