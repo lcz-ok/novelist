@@ -89,6 +89,7 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--text)}
 
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;
   align-items:flex-end;justify-content:center;z-index:50;padding:0}
+.modal[hidden]{display:none}
 .modal-box{background:#fff;border-radius:18px 18px 0 0;width:100%;max-width:600px;
   max-height:90vh;display:flex;flex-direction:column;animation:up .2s ease}
 @keyframes up{from{transform:translateY(30px);opacity:.6}to{transform:none;opacity:1}}

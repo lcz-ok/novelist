@@ -470,5 +470,6 @@ async function ghPut(repo, token, path, b64content) {
 }
 
 /* ---------- 初始化 ---------- */
+document.getElementById('readerModal').hidden = true; // 确保弹窗默认关闭
 refreshUserChip();
 renderShelf();
