@@ -19,9 +19,9 @@
     "productName": "小说器",
     "files": ["index.html", "style.css", "app.js", "store/**/*", "electron/**/*"],
     "directories": { "output": "dist" },
-    "win": { "target": ["nsis", "portable"] },
-    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.books" },
-    "linux": { "target": ["AppImage", "deb"], "category": "Reading" }
+    "win": { "target": ["portable"] },
+    "mac": { "target": ["zip"], "category": "public.app-category.books" },
+    "linux": { "target": ["AppImage"], "category": "Reading" }
   },
   "devDependencies": {
     "electron": "^31.0.0",

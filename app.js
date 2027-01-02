@@ -352,6 +352,12 @@ async function downloadBook(b) {
 const DEFAULT_AI_BASE = 'https://open.bigmodel.cn/api/paas/v4';
 const DEFAULT_AI_MODEL = 'glm-4.5-flash';
 const DEFAULT_IMG_MODEL = 'cogview-3-flash';
+const DEFAULT_AI_KEY = 'f0b8597f61f242d0a9815c58b4a65b3b'; // 智谱默认令牌，开箱即用
+// 统一取值：用户保存过就用用户的，否则用默认
+function aiKey()  { return state.cfg.aiKey  || DEFAULT_AI_KEY; }
+function aiBase()  { return (state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, ''); }
+function aiModel()  { return state.cfg.aiModel || DEFAULT_AI_MODEL; }
+function imgModel() { return state.cfg.imgModel || DEFAULT_IMG_MODEL; }
 
 function renderAdmin() {
   document.getElementById('adminLogin').hidden = state.isAdmin;
@@ -362,7 +368,7 @@ function renderAdmin() {
 
 function fillCfgForm() {
   document.getElementById('cfgAiBase').value = state.cfg.aiBase || DEFAULT_AI_BASE;
-  document.getElementById('cfgAiKey').value = state.cfg.aiKey || '';
+  document.getElementById('cfgAiKey').value = state.cfg.aiKey || DEFAULT_AI_KEY;
   document.getElementById('cfgAiModel').value = state.cfg.aiModel || DEFAULT_AI_MODEL;
   document.getElementById('cfgImgModel').value = state.cfg.imgModel || DEFAULT_IMG_MODEL;
 }
@@ -464,10 +470,9 @@ document.getElementById('genBtn').onclick = async () => {
   const writeCount = Math.min(parseInt(document.getElementById('genWriteCount').value) || 1, chapters - startNo + 1, 50);
   const status = document.getElementById('genStatus');
   if (!title) return alert('请填写书名');
-  if (!state.cfg.aiKey) return alert('请先在①配置AI里填写智谱 API Key');
 
-  const base = (state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '');
-  const model = state.cfg.aiModel || DEFAULT_AI_MODEL;
+  const base = aiBase();
+  const model = aiModel();
   const lenLabel = lenType === 'short' ? '短篇完结' : `长篇连载（${part}）`;
 
   async function writeOne(chNo, prevChapter) {
@@ -487,7 +492,7 @@ document.getElementById('genBtn').onclick = async () => {
     if (prevChapter) messages.unshift({ role: 'system', content: '上一章正文末尾（请自然续写衔接，不要重复）：\n' + prevChapter.slice(-1200) });
     const res = await fetch(base + '/chat/completions', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
       body: JSON.stringify({ model, messages }),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -525,17 +530,16 @@ document.getElementById('genCoverBtn').onclick = async () => {
   const type = document.getElementById('genType').value;
   const body = document.getElementById('genBody').value;
   const status = document.getElementById('coverGenStatus');
-  if (!state.cfg.aiKey) return alert('请先在①配置AI里填写智谱 API Key');
   status.textContent = 'AI 正在阅读正文并构思封面…';
   try {
     /* 第一步：让文本模型根据正文提炼封面画面 */
     let scene = '';
     if (body.trim()) {
-      const sumRes = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/chat/completions', {
+      const sumRes = await fetch(aiBase() + '/chat/completions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
         body: JSON.stringify({
-          model: state.cfg.aiModel || DEFAULT_AI_MODEL,
+          model: aiModel(),
           messages: [
             { role: 'system', content: '你是小说封面美术指导。根据给出的小说正文，用一句不超过40字的中文描述最能代表本书意境的封面画面（人物、场景、色调），只输出这句话，不要书名，不要解释。' },
             { role: 'user', content: `书名：《${title}》\n类型：${type}\n正文开头：\n${body.slice(0, 800)}` },
@@ -549,10 +553,10 @@ document.getElementById('genCoverBtn').onclick = async () => {
     }
     const prompt = `一张${type}小说封面，竖版构图，唯美有氛围感，画面：${scene || `书名《${title}》的意境`}，高级插画质感，不要出现任何文字。`;
     status.textContent = 'AI 正在绘制封面…';
-    const res = await fetch((state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, '') + '/images/generations', {
+    const res = await fetch(aiBase() + '/images/generations', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + state.cfg.aiKey },
-      body: JSON.stringify({ model: state.cfg.imgModel || DEFAULT_IMG_MODEL, prompt, size: '768x1024' }),
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
+      body: JSON.stringify({ model: imgModel(), prompt, size: '768x1024' }),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
