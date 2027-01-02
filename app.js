@@ -381,6 +381,34 @@ document.getElementById('readerExport').onclick = () => {
   downloadFile(b.title + '.xs', buildXs(b));
 };
 
+/* ---------- 图片去水印：把图片内缩一圈（4%）重绘，遮住右下角水印 ---------- */
+async function cropWatermark(blob) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      const W = img.naturalWidth, H = img.naturalHeight;
+      c.width = W; c.height = H;
+      const ctx = c.getContext('2d');
+      // 内缩 4%：从 W*0.04 画到 W*0.96，把图放大填满整幅画布，边缘的水印被裁掉
+      const sx = W * 0.04, sy = H * 0.04;
+      const sw = W * 0.92, sh = H * 0.92;
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/png'));
+    };
+    img.onerror = () => {
+      // 出错就退回原始 dataURL
+      URL.revokeObjectURL(url);
+      const fr = new FileReader();
+      fr.onload = () => resolve(fr.result);
+      fr.readAsDataURL(blob);
+    };
+    img.src = url;
+  });
+}
+
 /* ---------- .xs/.vxs（整本书，含封面）与 .zj/.vzj（单章，纯文字）构建 ---------- */
 /* 视频不进 .xs：单章视频不能单独导入/导出，只有整本合集才走 .sp / .vsp */
 function buildXs(book) {
@@ -487,15 +515,33 @@ async function decryptText(cipher, password) {
   return new TextDecoder().decode(pt);
 }
 
-/* ---------- 导入（.xs / .vxs / .sp / .vsp）：加密文件不解密，用时再输密码 ---------- */
+/* ---------- 导入（.xs / .vxs / .sp / .vsp / .txt）：加密文件不解密，用时再输密码 ---------- */
 document.getElementById('importBtn').onclick = () => document.getElementById('filePicker').click();
 document.getElementById('filePicker').onchange = async (e) => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
+
+  /* .txt 直接转成 .xs 入库（按「第X章」或空行自动分章） */
+  if (/\.txt$/i.test(file.name)) {
+    const raw = await file.text();
+    const name = file.name.replace(/\.txt$/i, '').trim();
+    // 用正则切分章节：匹配「第X章」「第X回」「Chapter N」
+    const normalized = raw.replace(/\r\n/g, '\n');
+    const parts = normalized.split(/\n(?=\s*第\s*[0-9零一二三四五六七八九十百千万]+\s*[章回节卷])/);
+    const body = parts.map(p => p.trim()).filter(Boolean).join('\n\n');
+    return importToShelf({
+      title: name || '导入的小说',
+      author: AUTHOR_NAME,
+      cover: null,
+      body,
+      videos: [],
+    });
+  }
+
   const text = await file.text();
   let data;
-  try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs / .sp / .vsp 文件'); }
+  try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs / .sp / .vsp 文件，或普通 .TXT 小说文本'); }
   if (data.fmt === 'xs') {
     importToShelf({ ...data, body: data.body || '', videos: data.videos || [] });
   } else if (data.fmt === 'vxs') {
@@ -825,31 +871,66 @@ document.getElementById('genBtn').onclick = async () => {
     ];
     if (state.prevText) messages.unshift({ role: 'system', content: '本书前文（请模仿其文风与人称）：\n' + state.prevText.slice(-2000) });
     if (prevChapter) messages.unshift({ role: 'system', content: '上一章正文末尾（请自然续写衔接，不要重复）：\n' + prevChapter.slice(-1200) });
+    /* 用流式（stream: true）让内容一边生成一边显示到编辑器里，实现"边写边看" */
     const res = await fetch(base + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
-      body: JSON.stringify({ model, messages }),
+      body: JSON.stringify({ model, messages, stream: true }),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content?.trim() || '';
+
+    /* 解析 SSE：data: {...}\n\n 流 */
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buf = '';
+    let out = '';
+    const editor = document.getElementById('genBody');
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line.startsWith('data:')) continue;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') continue;
+        try {
+          const j = JSON.parse(payload);
+          const delta = j.choices?.[0]?.delta?.content || '';
+          if (delta) {
+            out += delta;
+            // 实时刷新编辑器里本章的内容（在编辑器最后拼接）
+            const cur = editor.value || '';
+            editor.value = cur + delta;
+            editor.scrollTop = editor.scrollHeight;
+          }
+        } catch { /* 半行，等下一次 */ }
+      }
+    }
+    return out.trim();
   }
 
   const allParts = [];
   let prevChapter = '';
   let lastQueued = 0;
   try {
+    const editor = document.getElementById('genBody');
     for (let i = 0; i < writeCount; i++) {
       const chNo = startNo + i;
       status.textContent = `AI 正在写第 ${chNo} / ${startNo + writeCount - 1} 章（目标 ${len} 字）…`;
+      document.getElementById('editorWrap').hidden = false;
+      document.getElementById('videoWrap').hidden = false;
+      // 先把本章标题写入编辑器，流式内容直接追加在后面（边写边看）
+      editor.value += (editor.value ? '\n\n' : '') + `第${chNo}章\n\n`;
       // 让界面刷新一下再发请求
       await new Promise(r => setTimeout(r, 50));
       const text = await writeOne(chNo, prevChapter);
       allParts.push(`第${chNo}章\n\n${text}`);
       prevChapter = text;
-      document.getElementById('genBody').value = allParts.join('\n\n');
-      document.getElementById('editorWrap').hidden = false;
-      document.getElementById('videoWrap').hidden = false;
+      // 本章写完后对齐一次（去掉流式拼接时的多余空白），保持编辑器整洁
+      editor.value = allParts.join('\n\n');
       // 本章写完 → 立刻把这章的视频排进队列，不等全书都写完
       enqueueChapterVideo({ title, type, chapterNo: chNo, text, lenType });
       lastQueued = chNo;
@@ -914,7 +995,9 @@ document.getElementById('genCoverBtn').onclick = async () => {
     if (!url) throw new Error('未返回图片');
     /* 转成 dataURL 以便打包进 .xs 文件 */
     const blob = await (await fetch(url)).blob();
-    state.coverDataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+    /* 自动裁剪一圈去水印：cogview 右下角常带半透明水印，把图内缩 4% 重绘一遍 */
+    const processedDataUrl = await cropWatermark(blob);
+    state.coverDataUrl = processedDataUrl;
     document.getElementById('coverImg').src = state.coverDataUrl;
     document.getElementById('coverPreview').hidden = false;
     status.textContent = `✓ 封面已生成（依据正文：${scene.slice(0, 30)}…）`;
