@@ -82,8 +82,25 @@ const state = {
   plan: {},                               // 每章视频计划 {章节号: 段数}
 };
 /* 书架：启动时从 IndexedDB 异步加载（放在文件末尾初始化） */
-/* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 */
-function activeRepo() { return state.cfg.repo || detectRepoFromUrl(); }
+/* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 或 内置默认仓库 */
+const DEFAULT_STORE_REPO = 'lcz-ok/novelist';
+function activeRepo() { return state.cfg.repo || detectRepoFromUrl() || DEFAULT_STORE_REPO; }
+
+/* ---------- 内置书店上传令牌（XOR+Base64 混淆存储，避免明文出现在代码里） ---------- */
+/* 注意：纯前端公开仓库应用无法做到真正保密，此令牌仅用于免去配置；若泄露请在 GitHub 上重新生成 */
+const GH_TOKEN_ENC = 'CQYCDRkLLARMByteQyYlPEQ0KjhDEEVBHRtEMzs8MhwiNjYaHDUBWx9XOCMZKQ0RRBV8Nj1aKAQqFwIILV0AH1oBN18FAwEhGT88MxYieyI7KzdRXVcEA14OSwdZ';
+function decodeStoreToken() {
+  const key = 'novelist-store';
+  const bin = atob(GH_TOKEN_ENC);
+  let out = '';
+  for (let i = 0; i < bin.length; i++) out += String.fromCharCode(bin.charCodeAt(i) ^ key.charCodeAt(i % key.length));
+  return out;
+}
+/* 令牌取值：用户自己配置的优先，否则用内置的 */
+function ghToken() {
+  const own = (state.cfg.token || '').trim();
+  return own || decodeStoreToken();
+}
 
 function saveShelf() { idbSet('xs_shelf', state.shelf); }
 function saveCfg() { store.set('xs_cfg', state.cfg); }
@@ -1302,8 +1319,8 @@ document.getElementById('downloadVspBtn2').onclick = () => exportDraftPart(1, tr
 document.getElementById('uploadBtn').onclick = async () => {
   const status = document.getElementById('uploadStatus');
   const b = currentDraftBook();
-  const repo = state.cfg.repo, token = state.cfg.token;
-  if (!repo || !token) return alert('请先保存 GitHub 仓库与 Token 配置');
+  const repo = activeRepo(), token = ghToken();   // 仓库与令牌已内置，无需用户配置
+  if (!repo || !token) return alert('无法确定书店仓库，请检查配置');
   const enc = document.getElementById('encToggle').checked;
   const pw = document.getElementById('encPw').value;
   if (enc && !pw) return alert('加密上传需设置密码');
@@ -1396,8 +1413,8 @@ async function loadManageList() {
 
 async function removeBook(b, rowEl, statusEl) {
   if (!confirm(`确定将《${b.title}》从书店下架吗？`)) return;
-  const repo = state.cfg.repo, token = state.cfg.token;
-  if (!repo || !token) { alert('请先在①配置AI里填写 GitHub 仓库与 Token'); return; }
+  const repo = activeRepo(), token = ghToken();   // 仓库与令牌已内置
+  if (!repo || !token) { alert('无法确定书店仓库，请检查配置'); return; }
   statusEl.textContent = '正在下架…';
   try {
     // 删除书籍文件
