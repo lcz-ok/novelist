@@ -824,17 +824,22 @@ document.getElementById('genBtn').onclick = async () => {
   }
 };
 
-/* AI 生成封面（cogview-3-flash）——先根据小说正文内容生成提示词 */
+/* AI 生成封面（cogview-3-flash）——必须等正文生成完，才能依据内容构思画面 */
 document.getElementById('genCoverBtn').onclick = async () => {
+  const body = document.getElementById('genBody').value.trim();
+  if (!body) {
+    document.getElementById('coverGenStatus').textContent =
+      '⚠ 还没有正文，请先点「让 AI 开始写」生成小说内容，再根据内容生成封面。';
+    return;
+  }
   const title = document.getElementById('finalTitle').value.trim() || document.getElementById('genTitle').value.trim();
   const type = document.getElementById('genType').value;
-  const body = document.getElementById('genBody').value;
   const status = document.getElementById('coverGenStatus');
   status.textContent = 'AI 正在阅读正文并构思封面…';
   try {
     /* 第一步：让文本模型根据正文提炼封面画面 */
     let scene = '';
-    if (body.trim()) {
+    if (body) {
       const sumRes = await fetch(aiBase() + '/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
@@ -842,7 +847,7 @@ document.getElementById('genCoverBtn').onclick = async () => {
           model: aiModel(),
           messages: [
             { role: 'system', content: '你是小说封面美术指导。根据给出的小说正文，用一句不超过40字的中文描述最能代表本书意境的封面画面（人物、场景、色调），只输出这句话，不要书名，不要解释。' },
-            { role: 'user', content: `书名：《${title}》\n类型：${type}\n正文开头：\n${body.slice(0, 800)}` },
+            { role: 'user', content: `书名：《${title}》\n类型：${type}\n正文：\n${body.slice(0, 1500)}` },
           ],
         }),
       });

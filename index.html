@@ -180,7 +180,14 @@
           </label>
           <div id="prevInfo" class="hint small" hidden></div>
 
-          <label>小说封面（生成/导入）</label>
+          <button class="btn primary" id="genBtn">✨ 让 AI 开始写</button>
+        </div>
+        <div id="genStatus" class="hint small"></div>
+        <div class="editor-wrap" id="editorWrap" hidden>
+          <label>正文（可编辑，多章已自动按「第X章」分好）</label>
+          <textarea id="genBody" class="textarea" rows="12"></textarea>
+
+          <label>小说封面（需等正文生成完，再依据内容生成）</label>
           <div class="btn-row" style="margin-top:0">
             <button class="btn" id="genCoverBtn">🎨 AI 生成封面</button>
             <input type="file" id="coverInput" accept="image/*" class="input" style="flex:1">
@@ -189,13 +196,6 @@
           <div class="cover-preview" id="coverPreview" hidden>
             <img id="coverImg" alt="封面预览">
           </div>
-
-          <button class="btn primary" id="genBtn">✨ 让 AI 开始写</button>
-        </div>
-        <div id="genStatus" class="hint small"></div>
-        <div class="editor-wrap" id="editorWrap" hidden>
-          <label>正文（可编辑，多章已自动按「第X章」分好）</label>
-          <textarea id="genBody" class="textarea" rows="12"></textarea>
 
           <label>最终书名（重命名后上传）
             <input type="text" id="finalTitle" class="input" placeholder="上传到书店的书名">
