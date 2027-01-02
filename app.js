@@ -682,12 +682,24 @@ async function downloadBook(b) {
 }
 
 /* ---------- 管理员 ---------- */
-const DEFAULT_AI_BASE = 'https://open.bigmodel.cn/api/paas/v4';
-const DEFAULT_AI_MODEL = 'glm-4.5-flash';
-const DEFAULT_IMG_MODEL = 'cogview-3-flash';
-const DEFAULT_AI_KEY = '';   // 不再内置默认密钥：智谱默认令牌已过期（401），必须填你自己的
-// 统一取值：用户保存过就用用户的，否则空（会提示未配置）
-function aiKey()  { return (state.cfg.aiKey || '').trim(); }
+const DEFAULT_AI_BASE = 'https://api.agnes-ai.cn/v1';
+const DEFAULT_AI_MODEL = 'agnes-3.0-flash';
+const DEFAULT_IMG_MODEL = 'agnes-image-2.5-flash';
+const DEFAULT_AI_KEY = '';   // 默认密钥已混淆内置，见下方 AGNES_KEY_ENC
+
+/* ---------- Agnes AI 内置密钥（XOR+Base64 混淆存储） ---------- */
+/* 注意：纯前端公开仓库应用无法做到真正保密；若泄露请在 Agnes 控制台重新生成 */
+const AGNES_KEY_ENC = 'EgxDBhxPAwcOAwspMxtYPikrIiU9EgdpIjFIAlImHAprJBEjURIoNxgYPhUpGQQ3UBx8';
+function decodeAgnesKey() {
+  const k = 'agnes-key';
+  const bin = atob(AGNES_KEY_ENC);
+  let out = '';
+  for (let i = 0; i < bin.length; i++) out += String.fromCharCode(bin.charCodeAt(i) ^ k.charCodeAt(i % k.length));
+  return out;
+}
+
+// 统一取值：用户保存过就用用户的，否则用内置的 Agnes 密钥
+function aiKey()  { return (state.cfg.aiKey || '').trim() || decodeAgnesKey(); }
 function aiBase()  { return (state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, ''); }
 function aiModel()  { return state.cfg.aiModel || DEFAULT_AI_MODEL; }
 function imgModel() { return state.cfg.imgModel || DEFAULT_IMG_MODEL; }
@@ -726,7 +738,7 @@ document.getElementById('testKeyBtn').onclick = async () => {
   const key = document.getElementById('cfgAiKey').value.trim();
   const base = (document.getElementById('cfgAiBase').value.trim() || DEFAULT_AI_BASE).replace(/\/$/, '');
   const model = document.getElementById('cfgAiModel').value.trim() || DEFAULT_AI_MODEL;
-  if (!key) { out.textContent = '⚠ 还没填密钥，请先粘贴你的智谱 API Key。'; return; }
+  if (!key) { out.textContent = '⚠ 还没填密钥，请先粘贴你的 Agnes API Key。'; return; }
   out.textContent = '测试中…';
   try {
     const res = await fetch(base + '/chat/completions', {
@@ -740,7 +752,7 @@ document.getElementById('testKeyBtn').onclick = async () => {
       const data = await res.json().catch(() => ({}));
       const msg = data.error?.message || ('HTTP ' + res.status);
       out.textContent = res.status === 401
-        ? `❌ 密钥无效或已过期（${msg}）。请到 bigmodel.cn 重新创建一个，注意要完整复制（形如 32位串.字母串）。`
+        ? `❌ 密钥无效或已过期（${msg}）。请到 platform.agnes-ai.cn 重新创建一个。`
         : `❌ 请求失败：${msg}`;
     }
   } catch (err) {
@@ -848,7 +860,7 @@ document.getElementById('genBtn').onclick = async () => {
   const status = document.getElementById('genStatus');
   if (!title) return alert('请填写书名');
   if (!aiKey()) {
-    status.textContent = '⚠ 还没配置智谱 API Key：请到「配置」页填入你的密钥，点「🔍 测试这个密钥」确认可用后再开始写。';
+    status.textContent = '⚠ 还没配置 Agnes API Key：请到「配置」页填入你的密钥，点「🔍 测试这个密钥」确认可用后再开始写。';
     return;
   }
 
@@ -945,7 +957,7 @@ document.getElementById('genBtn').onclick = async () => {
       `可在下方编辑、生成封面并重命名（视频慢，让它慢慢跑）。`;
   } catch (err) {
     status.textContent = err.message === 'Failed to fetch'
-      ? '生成失败：网络连不上智谱服务器（请确认手机联网、或关掉代理/VPN 再试）。'
+      ? '生成失败：网络连不上 Agnes 服务器（请确认手机联网、或关掉代理/VPN 再试）。'
       : '生成失败：' + err.message + '（请到配置页点「🔍 测试这个密钥」排查）';
   }
 };
@@ -1006,9 +1018,9 @@ document.getElementById('genCoverBtn').onclick = async () => {
   }
 };
 
-/* ---------- 视频：CogVideoX-Flash（智谱免费视频模型） ---------- */
-const DEFAULT_VIDEO_MODEL = 'cogvideox-flash';
-const CLIP_SEC_MAX = 10;            // 智谱单次生成时长上限：10 秒（已拉到最大）
+/* ---------- 视频：Agnes Video 2.5 ---------- */
+const DEFAULT_VIDEO_MODEL = 'agnes-video-2.5';
+const CLIP_SEC_MAX = 12;            // Agnes 单次生成时长上限：12 秒
 
 function clipSec() { return state.cfg.videoSec === 5 ? 5 : CLIP_SEC_MAX; }
 function videoModel() { return state.cfg.videoModel || DEFAULT_VIDEO_MODEL; }
@@ -1205,36 +1217,38 @@ document.getElementById('genVideoBtn').onclick = () => {
 
 /* 提交视频生成任务（异步），单段时长取配置的最大值 */
 async function createVideoTask(prompt) {
-  const res = await fetch(aiBase() + '/videos/generations', {
+  const res = await fetch(aiBase() + '/videos', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
     body: JSON.stringify({
       model: videoModel(),
       prompt: prompt.slice(0, 512),
-      quality: 'speed',
-      with_audio: false,
-      size: '1280x720',
-      duration: clipSec(),
+      mode: 'text',
+      seconds: String(clipSec()),
+      size: '720P',
+      aspect_ratio: '16:9',
     }),
   });
   const data = await res.json();
-  if (!res.ok) throw new Error('提交失败：' + (data.error?.message || res.status));
-  return data.id;
+  if (!res.ok) throw new Error('提交失败：' + (data.message || data.error?.message || res.status));
+  return data.video_id;   // Agnes 返回 video_id 用于后续查询
 }
 
-/* 轮询任务直到成功，返回视频 url */
-async function pollVideoTask(id, maxMs = 10 * 60 * 1000) {
+/* 轮询任务直到成功，返回视频 url（超时放宽到 20 分钟，网络抖动自动重试） */
+async function pollVideoTask(videoId, maxMs = 20 * 60 * 1000) {
   const t0 = Date.now();
-  let last = '';
   while (Date.now() - t0 < maxMs) {
-    await new Promise(r => setTimeout(r, 6000));
-    const res = await fetch(aiBase() + '/videos/generations/' + id, {
-      headers: { 'Authorization': 'Bearer ' + aiKey() },
-    });
-    const data = await res.json();
-    const st = data.task_status || last; last = st;
-    if (st === 'SUCCESS') return data.video_url;
-    if (st === 'FAIL') throw new Error(data.error?.message || '生成失败');
+    await new Promise(r => setTimeout(r, 8000));
+    try {
+      const qUrl = aiBase().replace(/\/v1$/, '') + '/agnesapi?video_id=' + encodeURIComponent(videoId)
+                 + '&model_name=' + encodeURIComponent(videoModel());
+      const res = await fetch(qUrl, { headers: { 'Authorization': 'Bearer ' + aiKey() } });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const st = data.status || '';
+      if (st === 'completed' && data.url) return data.url;
+      if (st === 'failed') throw new Error('生成失败：' + (data.error || '未知原因'));
+    } catch { /* 网络抖动，继续轮询 */ }
   }
   throw new Error('超时（视频仍在生成，请稍后重试）');
 }
