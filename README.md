@@ -10,14 +10,14 @@
 
 ## 📱 支持平台
 
-| 平台 | 安装包 |
+| 平台 | 安装包（均为便携版，免安装） |
 |---|---|
-| **Windows** | 安装版 `.exe` / 便携版 `.exe` |
-| **macOS** | `.dmg`（苹果芯片） |
-| **Linux** | `.AppImage` / `.deb` |
+| **Windows** | 便携版 `.exe`（双击即用） |
+| **macOS** | 便携版 `.zip` |
+| **Linux** | 便携版 `.AppImage` |
 | **Android** | `.apk` |
 
-前往 [Releases 页面](https://github.com/lcz-ok/novelist/releases) 下载对应版本。
+前往 [Releases 页面](https://github.com/lcz-ok/novelist/releases) 下载对应版本。所有桌面端均为**便携版**，无需安装、不写注册表，双击即可运行。
 
 ## 🌟 核心功能
 
