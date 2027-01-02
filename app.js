@@ -2,12 +2,15 @@
 /* 格式说明：
  *  .xs  = 明文小说文件（JSON），本应用专用
  *  .vxs = 加密小说文件（JSON，内含加密正文），导入时需密码
+ *  .sp  = 整本视频合集（JSON，与小说同名，1~2 小时），可导入/导出
+ *  .vsp = 加密视频合集，导入时需密码
+ * 单章视频不单独导入/导出，只随 .sp / .vsp 合集走
  * 书店数据源：GitHub 上的 store/catalog.json，书籍文件 store/books/<id>.xs
  */
 
 /* 管理员凭证：不明文存储，使用 Base64 混淆（防肉眼直读） */
-const ADMIN_USER = btoa('TGN6ZHl4MjAyNkAxNjMuY29t');          // 混淆后的账号
-const ADMIN_PASS = btoa('YWJnMTM1Nzk=');                       // 混淆后的密码
+const ADMIN_USER = 'TGN6ZHl4MjAyNkAxNjMuY29t';                 // 混淆后的账号
+const ADMIN_PASS = 'YWJnMTM1Nzk=';                            // 混淆后的密码
 const AUTHOR_NAME = '刘宸至'; // 所有小说的统一作者
 function checkAdmin(user, pass) {
   try {
@@ -75,13 +78,10 @@ const state = {
   isAdmin: sessionStorage.getItem('xs_admin') === '1',
   currentBook: null,
   coverDataUrl: null,
-  videos: [],                             // 当前草稿累积的短剧片段 [{caption,dataUrl}]
+  videos: [],                             // 当前草稿累积的章节视频 [{chapter,shot,sec,caption,dataUrl}]
+  plan: {},                               // 每章视频计划 {章节号: 段数}
 };
-/* 启动时从 IndexedDB 异步加载书架 */
-(async () => {
-  state.shelf = await idbGet('xs_shelf', []);
-  renderShelf();
-})();
+/* 书架：启动时从 IndexedDB 异步加载（放在文件末尾初始化） */
 /* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 */
 function activeRepo() { return state.cfg.repo || detectRepoFromUrl(); }
 
@@ -131,7 +131,7 @@ function bookCard(book, onClick) {
       <div class="book-title"></div>
       <div class="book-author"></div>
       ${book.enc ? '<span class="badge enc">加密</span>' : ''}
-      ${(book.videos && book.videos.length) || book.videosCipher ? '<span class="badge" style="background:#fde68a;color:#92400e">🎬短剧</span>' : ''}
+      ${book.videos && book.videos.length ? `<span class="badge" style="background:#fde68a;color:#92400e">🎬 合集 ${fmtDuration(book.videos.reduce((a, v) => a + (v.sec || clipSec()), 0))}</span>` : ''}
     </div>`;
   el.querySelector('.book-title').textContent = book.title;
   el.querySelector('.book-author').textContent = book.author || '佚名';
@@ -140,7 +140,7 @@ function bookCard(book, onClick) {
 }
 
 /* ---------- 阅读器：全屏正文 + 章节选择 + 左右滑动翻页 ---------- */
-const reader = { pages: [], cur: 0 };
+const reader = { chapters: [], cur: 0 };
 
 function splitChapters(body) {
   // 按「第X章」「第X回」分章；没有则整本书为一章
@@ -156,16 +156,31 @@ function splitChapters(body) {
   return chapters.length ? chapters : [body || '（空）'];
 }
 
+/* 「第X章」→ 数字章节号（用于把视频挂到对应章节末尾） */
+function chapterNoOf(text, fallbackIdx) {
+  const m = (text || '').match(/^\s*第([0-9０-９一二三四五六七八九十百零两]+)[章节回卷]/);
+  if (!m) return fallbackIdx + 1;
+  return cnToNum(m[1]) || fallbackIdx + 1;
+}
+function cnToNum(s) {
+  if (/^[0-9０-９]+$/.test(s)) return parseInt(s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 65248)), 10);
+  const map = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  let total = 0, num = 0;
+  for (const ch of s) {
+    if (ch === '百') { total += (num || 1) * 100; num = 0; }
+    else if (ch === '十') { total += (num || 1) * 10; num = 0; }
+    else if (map[ch] !== undefined) num = map[ch];
+  }
+  return total + num;
+}
+
 async function openBook(book) {
-  // 加密书：打开查看时才输入密码解密（正文 + 视频一起解）
+  // 加密书：打开查看时才输入密码解密
   if (book.enc && book.bodyCipher) {
     const pw = prompt(`《${book.title}》是加密小说，请输入查看密码：`);
     if (pw === null) return;
     try {
       book.body = await decryptText(book.bodyCipher, pw);
-      if (book.videosCipher) {
-        try { book.videos = JSON.parse(await decryptText(book.videosCipher, pw)); } catch { book.videos = []; }
-      }
     } catch {
       return alert('密码错误，无法打开这本加密小说');
     }
@@ -174,6 +189,7 @@ async function openBook(book) {
   document.getElementById('readerBookName').textContent = book.title;
   // 章节下拉
   const chapters = splitChapters(book.body || '');
+  reader.chapters = chapters;
   const sel = document.getElementById('readerChapterSelect');
   sel.innerHTML = '';
   chapters.forEach((ch, i) => {
@@ -182,42 +198,80 @@ async function openBook(book) {
     opt.value = i; opt.textContent = firstLine;
     sel.appendChild(opt);
   });
-  sel.onchange = () => loadChapter(chapters[sel.value]);
-  loadChapter(chapters[0]);
-  renderReaderVideos(book.videos || []);
+  sel.onchange = () => loadChapter(+sel.value);
+  const hasVideos = !!(book.videos && book.videos.length);
+  document.getElementById('readerCollection').hidden = !hasVideos;
+  document.getElementById('readerSpExport').hidden = !hasVideos;
+  document.getElementById('readerVideosWrap').hidden = true;
+  loadChapter(0);
+  // 只有视频合集、没有正文的书：直接打开合集
+  if (!book.body && hasVideos) openCollection();
   document.getElementById('readerModal').hidden = false;
 }
 
-/* 阅读器里渲染短剧播放列表（点开小说就能看） */
-function renderReaderVideos(videos) {
-  const wrap = document.getElementById('readerVideosWrap');
-  const box = document.getElementById('readerVideos');
-  box.innerHTML = '';
-  if (!videos.length) { wrap.hidden = true; return; }
-  wrap.hidden = false;
-  const total = videos.length * 5; // 每段约5秒
-  const info = document.getElementById('readerVideosInfo');
-  info.textContent = `🎬 短剧 · 共 ${videos.length} 段 · 约 ${Math.floor(total/60)}分${total%60}秒`;
-  videos.forEach((v, i) => {
-    const item = document.createElement('div');
-    item.className = 'video-item';
-    item.innerHTML = `<div class="cap">${i+1}. ${v.caption || ''}</div>`;
-    const el = document.createElement('video');
-    el.src = v.dataUrl; el.controls = true; el.preload = 'metadata';
-    item.appendChild(el);
-    box.appendChild(item);
-  });
+/* 本书全部片段，按章节、镜头排序 */
+function bookVideos() {
+  const b = state.currentBook;
+  return ((b && b.videos) || [])
+    .filter(v => v && v.dataUrl)
+    .slice()
+    .sort((a, c) => (a.chapter || 0) - (c.chapter || 0) || (a.shot || 0) - (c.shot || 0));
+}
+function videosForChapter(no) {
+  return bookVideos().filter(v => (v.chapter || 0) === no);
 }
 
-function loadChapter(text) {
-  // 简单按高度分页
+/* 本章末尾的配套视频（单章视频不提供任何导出入口） */
+function chapterVideoBlock(vids) {
+  const wrap = document.createElement('div');
+  wrap.className = 'chapter-videos';
+  const total = vids.reduce((a, v) => a + (v.sec || clipSec()), 0);
+  const head = document.createElement('div');
+  head.className = 'chapter-videos-head';
+  head.textContent = `🎬 本章视频 · ${vids.length} 段 · 约 ${fmtDuration(total)}`;
+  wrap.appendChild(head);
+
+  const player = document.createElement('video');
+  player.controls = true;
+  player.preload = 'metadata';
+  const cap = document.createElement('div');
+  cap.className = 'cap';
+  let idx = 0;
+  const play = (i) => {
+    idx = Math.max(0, Math.min(vids.length - 1, i));
+    player.src = vids[idx].dataUrl;
+    cap.textContent = `第 ${idx + 1}/${vids.length} 段：${vids[idx].caption || ''}`;
+  };
+  play(0);
+  player.onended = () => { if (idx < vids.length - 1) { play(idx + 1); player.play().catch(() => {}); } };
+  wrap.appendChild(player);
+  wrap.appendChild(cap);
+
+  if (vids.length > 1) {
+    const row = document.createElement('div');
+    row.className = 'btn-row';
+    const prev = document.createElement('button');
+    const next = document.createElement('button');
+    prev.className = next.className = 'btn ghost small';
+    prev.textContent = '上一段'; next.textContent = '下一段';
+    prev.onclick = () => play(idx - 1);
+    next.onclick = () => play(idx + 1);
+    row.append(prev, next);
+    wrap.appendChild(row);
+  }
+  return wrap;
+}
+
+function loadChapter(i) {
+  const text = reader.chapters[i] || '';
   const container = document.getElementById('readerPages');
   container.innerHTML = '';
-  reader.pages = [text]; // 单页滚动（一页内上下滑），左右滑动用于章节切换
-  reader.cur = 0;
+  reader.cur = i;
   const page = document.createElement('div');
   page.className = 'reader-page';
   page.textContent = text;
+  const vids = videosForChapter(chapterNoOf(text, i));
+  if (vids.length) page.appendChild(chapterVideoBlock(vids));
   container.appendChild(page);
   document.getElementById('readerPageInfo').textContent = '';
 }
@@ -229,15 +283,60 @@ document.getElementById('readerPages').addEventListener('touchend', e => {
   if (touchX === null) return;
   const dx = e.changedTouches[0].clientX - touchX;
   const sel = document.getElementById('readerChapterSelect');
-  if (dx < -60 && sel.value < sel.options.length - 1) sel.value = +sel.value + 1, loadChapter(sel.options[sel.value]._text || currentChapterText(+sel.value));
-  if (dx > 60 && sel.value > 0) sel.value = +sel.value - 1, loadChapter(currentChapterText(+sel.value));
+  if (dx < -60 && +sel.value < sel.options.length - 1) { sel.value = +sel.value + 1; loadChapter(+sel.value); }
+  if (dx > 60 && +sel.value > 0) { sel.value = +sel.value - 1; loadChapter(+sel.value); }
   touchX = null;
 });
-function currentChapterText(i) {
-  return splitChapters(state.currentBook.body || '')[i] || '';
+
+/* 整本合集：单播放器串起全部章节视频，凑成 1~2 小时的合集 */
+function openCollection() {
+  const wrap = document.getElementById('readerVideosWrap');
+  renderCollection();
+  wrap.hidden = false;
+}
+function renderCollection() {
+  const list = bookVideos();
+  const wrap = document.getElementById('readerVideosWrap');
+  const box = document.getElementById('readerVideos');
+  box.innerHTML = '';
+  if (!list.length) { wrap.hidden = true; return; }
+  const total = list.reduce((a, v) => a + (v.sec || clipSec()), 0);
+  document.getElementById('readerVideosInfo').textContent =
+    `🎬 整本合集 · 共 ${list.length} 段 · 总时长约 ${fmtDuration(total)}`;
+  let idx = 0;
+  const item = document.createElement('div');
+  item.className = 'video-item';
+  const cap = document.createElement('div');
+  cap.className = 'cap';
+  const player = document.createElement('video');
+  player.controls = true;
+  const row = document.createElement('div');
+  row.className = 'btn-row';
+  const prev = document.createElement('button');
+  const next = document.createElement('button');
+  prev.className = next.className = 'btn ghost small';
+  prev.textContent = '上一段'; next.textContent = '下一段';
+  const play = (i) => {
+    idx = Math.max(0, Math.min(list.length - 1, i));
+    const v = list[idx];
+    player.src = v.dataUrl;
+    cap.textContent = `合集 ${idx + 1}/${list.length}${v.chapter ? ` · 第 ${v.chapter} 章` : ''}：${v.caption || ''}`;
+    box.scrollTop = 0;
+  };
+  play(0);
+  prev.onclick = () => play(idx - 1);
+  next.onclick = () => play(idx + 1);
+  player.onended = () => { if (idx < list.length - 1) { play(idx + 1); player.play().catch(() => {}); } };
+  row.append(prev, next);
+  item.append(cap, player, row);
+  box.appendChild(item);
 }
 
 document.getElementById('readerClose').onclick = () => document.getElementById('readerModal').hidden = true;
+document.getElementById('readerCollection').onclick = () => {
+  const wrap = document.getElementById('readerVideosWrap');
+  if (wrap.hidden) openCollection(); else wrap.hidden = true;
+};
 document.getElementById('readerDelete').onclick = () => {
   const b = state.currentBook;
   state.shelf = state.shelf.filter(x => x.id !== b.id);
@@ -248,23 +347,60 @@ document.getElementById('readerExport').onclick = () => {
   const b = state.currentBook;
   downloadFile(b.title + '.xs', buildXs(b));
 };
+/* 只有整本合集（.sp / .vsp）支持导出，单章视频不导出 */
+document.getElementById('readerSpExport').onclick = async () => {
+  const b = state.currentBook;
+  if (!(b.videos || []).length) return alert('这本书还没有视频合集');
+  const pw = prompt(`导出视频合集（与小说同名）：\n· 直接点「确定」→ 明文 ${b.title}.sp\n· 输入密码 → 加密 ${b.title}.vsp`);
+  if (pw === null) return;
+  if (pw) downloadFile(b.title + '.vsp', await buildVsp(b, pw));
+  else downloadFile(b.title + '.sp', buildSp(b));
+};
 
 /* ---------- .xs/.vxs（整本书，含封面）与 .zj/.vzj（单章，纯文字）构建 ---------- */
+/* 视频不进 .xs：单章视频不能单独导入/导出，只有整本合集才走 .sp / .vsp */
 function buildXs(book) {
   return JSON.stringify({
-    fmt: 'xs', ver: 2, title: book.title, author: book.author || AUTHOR_NAME,
+    fmt: 'xs', ver: 3, title: book.title, author: book.author || AUTHOR_NAME,
     cover: book.cover || null, body: book.body || '', enc: false,
-    videos: book.videos || [], exportedAt: new Date().toISOString(),
+    exportedAt: new Date().toISOString(),
   }, null, 2);
 }
 async function buildVxs(book, password) {
   const body = await encryptText(book.body || '', password);
-  // 视频也一起加密（base64 字符串加密）
-  const videos = await encryptText(JSON.stringify(book.videos || []), password);
   return JSON.stringify({
-    fmt: 'vxs', ver: 2, title: book.title, author: book.author || AUTHOR_NAME,
-    cover: book.cover || null, enc: true, bodyCipher: body, videosCipher: videos, exportedAt: new Date().toISOString(),
+    fmt: 'vxs', ver: 3, title: book.title, author: book.author || AUTHOR_NAME,
+    cover: book.cover || null, enc: true, bodyCipher: body, exportedAt: new Date().toISOString(),
   }, null, 2);
+}
+
+/* ---------- .sp / .vsp（整本视频合集：与小说同名，可 1~2 小时） ---------- */
+function spPayload(book) {
+  const clips = (book.videos || [])
+    .filter(v => v && v.dataUrl)
+    .slice()
+    .sort((a, c) => (a.chapter || 0) - (c.chapter || 0) || (a.shot || 0) - (c.shot || 0))
+    .map(v => ({
+      chapter: v.chapter || 0, shot: v.shot || 0, sec: v.sec || clipSec(),
+      caption: v.caption || '', dataUrl: v.dataUrl,
+    }));
+  const totalSec = clips.reduce((a, c) => a + c.sec, 0);
+  return {
+    fmt: 'sp', ver: 1, title: book.title, author: book.author || AUTHOR_NAME,
+    cover: book.cover || null, totalSec, clips, exportedAt: new Date().toISOString(),
+  };
+}
+function buildSp(book) {
+  return JSON.stringify(spPayload(book));
+}
+async function buildVsp(book, password) {
+  const payload = spPayload(book);
+  const cipher = await encryptText(JSON.stringify(payload.clips), password);
+  return JSON.stringify({
+    fmt: 'vsp', ver: 1, title: payload.title, author: payload.author,
+    cover: payload.cover, enc: true, totalSec: payload.totalSec,
+    clipsCipher: cipher, exportedAt: payload.exportedAt,
+  });
 }
 /* 单章文件：只有一章正文，无封面、无作者等元数据 */
 function buildZj(chapterText) {
@@ -306,7 +442,7 @@ async function decryptText(cipher, password) {
   return new TextDecoder().decode(pt);
 }
 
-/* ---------- 导入（.xs / .vxs）：加密书不解密，存下密文，查看时再输密码 ---------- */
+/* ---------- 导入（.xs / .vxs / .sp / .vsp）：加密文件不解密，用时再输密码 ---------- */
 document.getElementById('importBtn').onclick = () => document.getElementById('filePicker').click();
 document.getElementById('filePicker').onchange = async (e) => {
   const file = e.target.files[0];
@@ -314,29 +450,65 @@ document.getElementById('filePicker').onchange = async (e) => {
   if (!file) return;
   const text = await file.text();
   let data;
-  try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs 文件'); }
+  try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs / .sp / .vsp 文件'); }
   if (data.fmt === 'xs') {
     importToShelf({ ...data, body: data.body || '', videos: data.videos || [] });
   } else if (data.fmt === 'vxs') {
-    // 加密书：直接存密文，不解密；打开阅读器时再要密码（视频也加密）
-    importToShelf({ title: data.title, author: data.author, cover: data.cover, bodyCipher: data.bodyCipher, videosCipher: data.videosCipher || null, enc: true });
+    // 加密书：直接存密文，不解密；打开阅读器时再要密码
+    importToShelf({ title: data.title, author: data.author, cover: data.cover, bodyCipher: data.bodyCipher, enc: true });
+  } else if (data.fmt === 'sp') {
+    importCollection(data);
+  } else if (data.fmt === 'vsp') {
+    const pw = prompt(`《${data.title}》的加密视频合集，请输入密码：`);
+    if (pw === null) return;
+    try {
+      const clips = JSON.parse(await decryptText(data.clipsCipher, pw));
+      importCollection({ ...data, clips });
+    } catch {
+      alert('密码错误，无法导入该视频合集');
+    }
   } else {
     alert('无法识别的文件格式');
   }
 };
+
+/* 视频合集导入：同名小说在书架上就挂到它身上，否则单独作为「只有合集」的书 */
+function importCollection(data) {
+  const title = (data.title || '未命名').trim();
+  const clips = (data.clips || [])
+    .filter(c => c && c.dataUrl)
+    .map(c => ({ chapter: c.chapter || 0, shot: c.shot || 0, sec: c.sec || clipSec(), caption: c.caption || '', dataUrl: c.dataUrl }));
+  if (!clips.length) return alert('这个视频合集里没有可用的片段');
+  const total = clips.reduce((a, c) => a + c.sec, 0);
+  const exist = state.shelf.find(b => (b.title || '').trim() === title);
+  if (exist) {
+    const chapters = new Set(clips.map(c => c.chapter));
+    exist.videos = (exist.videos || []).filter(v => !chapters.has(v.chapter)).concat(clips);
+    saveShelf(); renderShelf();
+    alert(`已把 ${clips.length} 段视频（约 ${fmtDuration(total)}）合并到书架里的《${title}》`);
+  } else {
+    state.shelf.push({
+      id: 'b_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      title, author: data.author || AUTHOR_NAME, cover: data.cover || null,
+      body: '', bodyCipher: null, videos: clips, enc: false, addedAt: Date.now(),
+    });
+    saveShelf(); renderShelf();
+    alert(`已导入《${title}》视频合集（${clips.length} 段 · 约 ${fmtDuration(total)}）。书架上还没有同名小说，导入小说后打开时会自动按章配对。`);
+  }
+  switchView('shelf');
+}
 
 function importToShelf(data) {
   const id = 'b_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   state.shelf.push({
     id, title: data.title || '未命名', author: data.author || AUTHOR_NAME,
     cover: data.cover || null, body: data.body || '', bodyCipher: data.bodyCipher || null,
-    videos: data.videos || [], videosCipher: data.videosCipher || null,
+    videos: data.videos || [],
     enc: !!data.enc, addedAt: Date.now(),
   });
   saveShelf(); renderShelf();
   switchView('shelf');
-  const v = data.videos && data.videos.length ? `，含 ${data.videos.length} 个短剧片段` : '';
-  alert(`已导入《${data.title}》到书架${data.enc ? '（加密书，打开时需输入密码）' : ''}${v}`);
+  alert(`已导入《${data.title}》到书架${data.enc ? '（加密书，打开时需输入密码）' : ''}`);
 }
 
 function downloadFile(name, content) {
@@ -412,8 +584,8 @@ async function downloadBook(b) {
     if (data.fmt === 'xs') {
       importToShelf({ ...b, body: data.body, videos: data.videos || [] });
     } else if (data.fmt === 'vxs') {
-      // 加密书：存密文，打开查看时再输密码（视频也加密）
-      importToShelf({ ...b, bodyCipher: data.bodyCipher, videosCipher: data.videosCipher || null, enc: true });
+      // 加密书：存密文，打开查看时再输密码
+      importToShelf({ ...b, bodyCipher: data.bodyCipher, enc: true });
     } else alert('书籍数据损坏');
   } catch (err) { alert('下载失败：' + err.message); }
 }
@@ -441,6 +613,9 @@ function fillCfgForm() {
   document.getElementById('cfgAiKey').value = state.cfg.aiKey || DEFAULT_AI_KEY;
   document.getElementById('cfgAiModel').value = state.cfg.aiModel || DEFAULT_AI_MODEL;
   document.getElementById('cfgImgModel').value = state.cfg.imgModel || DEFAULT_IMG_MODEL;
+  document.getElementById('cfgVideoModel').value = state.cfg.videoModel || DEFAULT_VIDEO_MODEL;
+  document.getElementById('cfgVideoSec').value = String(clipSec());
+  updateVideoPlanLabel();
 }
 
 document.getElementById('adminLoginBtn').onclick = () => {
@@ -470,6 +645,8 @@ document.getElementById('saveCfgBtn').onclick = () => {
     aiKey: document.getElementById('cfgAiKey').value.trim(),
     aiModel: document.getElementById('cfgAiModel').value.trim() || DEFAULT_AI_MODEL,
     imgModel: document.getElementById('cfgImgModel').value.trim() || DEFAULT_IMG_MODEL,
+    videoModel: document.getElementById('cfgVideoModel').value.trim() || DEFAULT_VIDEO_MODEL,
+    videoSec: parseInt(document.getElementById('cfgVideoSec').value, 10) === 5 ? 5 : CLIP_SEC_MAX,
   };
   saveCfg();
   fillCfgForm();
@@ -572,6 +749,7 @@ document.getElementById('genBtn').onclick = async () => {
 
   const allParts = [];
   let prevChapter = '';
+  let lastQueued = 0;
   try {
     for (let i = 0; i < writeCount; i++) {
       const chNo = startNo + i;
@@ -584,12 +762,18 @@ document.getElementById('genBtn').onclick = async () => {
       document.getElementById('genBody').value = allParts.join('\n\n');
       document.getElementById('editorWrap').hidden = false;
       document.getElementById('videoWrap').hidden = false;
+      // 本章写完 → 立刻把这章的视频排进队列，不等全书都写完
+      enqueueChapterVideo({ title, type, chapterNo: chNo, text, lenType });
+      lastQueued = chNo;
+      status.textContent = `✓ 第 ${chNo} 章已写完，本章视频已开始排队生成（每章约 ${fmtDuration(chapterVideoSec(text, lenType))}）。`;
     }
     const full = allParts.join('\n\n');
     const actual = full.replace(/\s/g, '').length;
     document.getElementById('finalTitle').value =
       lenType === 'short' ? title : (writeCount > 1 ? `${title}·${part}·第${startNo}-${startNo + writeCount - 1}章` : `${title}·${part}·第${startNo}章`);
-    status.textContent = `✓ 完成 ${writeCount} 章，共约 ${actual} 字。可在下方编辑、生成封面并重命名。`;
+    status.textContent =
+      `✓ 完成 ${writeCount} 章，共约 ${actual} 字。第 ${lastQueued} 章的视频已在后台按章排队生成，` +
+      `可在下方编辑、生成封面并重命名（视频慢，让它慢慢跑）。`;
   } catch (err) {
     status.textContent = '生成失败：' + err.message + '（请检查智谱 API Key 是否正确）';
   }
@@ -644,100 +828,228 @@ document.getElementById('genCoverBtn').onclick = async () => {
   }
 };
 
-/* ---------- 短剧视频：CogVideoX-Flash（智谱免费视频模型） ---------- */
+/* ---------- 视频：CogVideoX-Flash（智谱免费视频模型） ---------- */
 const DEFAULT_VIDEO_MODEL = 'cogvideox-flash';
+const CLIP_SEC_MAX = 10;            // 智谱单次生成时长上限：10 秒（已拉到最大）
 
-document.getElementById('genVideoBtn').onclick = async () => {
-  const status = document.getElementById('videoStatus');
+function clipSec() { return state.cfg.videoSec === 5 ? 5 : CLIP_SEC_MAX; }
+function videoModel() { return state.cfg.videoModel || DEFAULT_VIDEO_MODEL; }
+
+/* 单章视频目标时长：看本章字数，也看短篇 / 长篇，控制在 5~20 分钟 */
+function chapterVideoSec(chapterText, lenType) {
+  const chars = (chapterText || '').replace(/\s/g, '').length;
+  const charsPerMin = lenType === 'short' ? 300 : 260;   // 短篇节奏更快
+  const mins = Math.min(20, Math.max(5, chars / charsPerMin));
+  return Math.round(mins * 60);
+}
+function fmtDuration(sec) {
+  const m = Math.max(1, Math.round(sec / 60));
+  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`;
+}
+/* 面板上的预估：按当前「每章字数 / 篇幅」算本章视频会有多长 */
+function updateVideoPlanLabel() {
+  const lenEl = document.getElementById('genLength');
+  const typeEl = document.getElementById('genLengthType');
+  const planEl = document.getElementById('videoPlan');
+  if (!lenEl || !typeEl || !planEl) return;
+  const len = parseInt(lenEl.value) || 1500;
+  const lenType = typeEl.value;
+  const sec = chapterVideoSec('字'.repeat(len), lenType);
+  planEl.textContent =
+    `按「每章 ${len} 字 · ${lenType === 'short' ? '短篇' : '长篇'}」估算：每章视频约 ${fmtDuration(sec)}` +
+    `（${Math.ceil(sec / clipSec())} 段 × ${clipSec()} 秒）。写完一章立刻开生成这一章。`;
+}
+document.getElementById('genLength').oninput = updateVideoPlanLabel;
+document.getElementById('genLengthType').addEventListener('change', updateVideoPlanLabel);
+
+/* 视频面板：按章分组 */
+function videoGroupEl(chNo) {
   const list = document.getElementById('videoList');
-  const body = document.getElementById('genBody').value.trim();
-  const title = document.getElementById('finalTitle').value.trim() || document.getElementById('genTitle').value.trim();
-  const type = document.getElementById('genType').value;
-  if (!body) return alert('还没有正文，先生成小说内容再做短剧。');
-  status.textContent = 'AI 正在把正文拆成一个个镜头…';
-  try {
-    /* 第一步：让文本模型把正文拆成 N 个分镜（一次拆多些，凑够时长） */
-    const shotCount = parseInt(document.getElementById('genShotCount').value) || 8;
-    const splitRes = await fetch(aiBase() + '/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
-      body: JSON.stringify({
-        model: aiModel(),
-        messages: [
-          { role: 'system', content: `你是短剧导演。把给出的${type}小说正文改写成 ${shotCount} 个电影分镜，按剧情顺序排列。每个分镜用一句不超过 80 字的中文画面描述（含人物动作、场景、光线），适合 AI 生成视频。只输出 JSON 数组，形如 ["分镜1","分镜2"]，不要解释。` },
-          { role: 'user', content: `书名：《${title}》\n正文：\n${body.slice(0, 3000)}` },
-        ],
-      }),
-    });
-    if (!splitRes.ok) throw new Error('分镜请求失败 HTTP ' + splitRes.status);
-    const splitData = await splitRes.json();
-    const raw = splitData.choices?.[0]?.message?.content?.trim() || '[]';
-    const m = raw.match(/\[[\s\S]*\]/);
-    let shots = [];
-    try { shots = JSON.parse(m ? m[0] : raw); } catch { shots = raw.split('\n').filter(Boolean).slice(0, shotCount); }
-    shots = shots.filter(s => typeof s === 'string' && s.trim()).slice(0, shotCount);
-    if (!shots.length) throw new Error('AI 没有给出有效分镜');
-
-    const base = state.videos.length;
-    status.textContent = `共 ${shots.length} 个镜头，逐一生成并嵌入本书（每个约需 1~2 分钟）…`;
-
-    /* 第二步：逐个生成视频，转 base64 内嵌进 state.videos */
-    for (let i = 0; i < shots.length; i++) {
-      const shot = shots[i];
-      const prompt = `${type}短剧镜头，电影质感，唯美氛围：${shot}`;
-      const item = document.createElement('div');
-      item.className = 'video-item';
-      item.innerHTML = `<div class="cap">镜头 ${base + i + 1}：${shot}</div><div class="cap" style="color:#b45309">⏳ 生成中…</div>`;
-      list.appendChild(item);
-      try {
-        const task = await createVideoTask(prompt);
-        const videoUrl = await pollVideoTask(task);
-        /* 下载并转 base64，永久内嵌进小说文件 */
-        const blob = await (await fetch(videoUrl)).blob();
-        const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
-        state.videos.push({ caption: shot, dataUrl });
-        const v = document.createElement('video');
-        v.src = dataUrl; v.controls = true;
-        item.prepend(v);
-        item.querySelector('.cap:last-child').textContent = '✅ 已嵌入本书，导出/导入都会带上';
-      } catch (e) {
-        item.querySelector('.cap:last-child').textContent = '❌ 该镜头失败：' + e.message;
-      }
-      status.textContent = `进度 ${i + 1}/${shots.length} · 本书已累积 ${state.videos.length} 段`;
-    }
-    const total = state.videos.length * 5;
-    status.textContent = `✓ 完成！本书现含 ${state.videos.length} 段短剧，约 ${Math.floor(total/60)}分${total%60}秒。再点一次可基于新章节继续累积，直至 10~20 分钟。导出 .xs 即把视频一起打包。`;
-  } catch (err) {
-    status.textContent = '短剧生成失败：' + err.message;
+  let el = list.querySelector(`[data-ch="${chNo}"]`);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'video-group';
+    el.dataset.ch = chNo;
+    el.innerHTML = `<div class="video-group-head"></div><div class="video-group-body"></div>`;
+    list.appendChild(el);
   }
+  return el;
+}
+function refreshGroupHead(chNo) {
+  const el = videoGroupEl(chNo);
+  const vids = state.videos.filter(v => v.chapter === chNo && v.dataUrl);
+  const total = vids.reduce((a, v) => a + (v.sec || clipSec()), 0);
+  const planned = state.plan[chNo] || vids.length;
+  el.querySelector('.video-group-head').textContent =
+    `第 ${chNo} 章 · ${vids.length}/${planned} 段 · 已 ${fmtDuration(total)}`;
+}
+function setVideoStatus(t) { document.getElementById('videoStatus').textContent = t; }
+
+/* ---------- 视频队列：每写完一章就排队，一章接一章生 ---------- */
+const videoQueue = [];
+let videoQueueBusy = false;
+
+function enqueueChapterVideo(job) {
+  videoQueue.push(job);
+  document.getElementById('videoWrap').hidden = false;
+  pumpVideoQueue();
+}
+async function pumpVideoQueue() {
+  if (videoQueueBusy) return;
+  videoQueueBusy = true;
+  while (videoQueue.length) {
+    const job = videoQueue.shift();
+    try {
+      await runChapterVideoJob(job);
+    } catch (err) {
+      setVideoStatus(`第 ${job.chapterNo} 章视频中断：${err.message}`);
+    }
+  }
+  videoQueueBusy = false;
+  const total = state.videos.reduce((a, v) => a + (v.sec || clipSec()), 0);
+  setVideoStatus(
+    `✅ 视频队列已清空：本书累计 ${state.videos.length} 段，合集总长约 ${fmtDuration(total)}。` +
+    `可在阅读器里播放整本合集，并导出为「书名.sp / 书名.vsp」。`);
+}
+
+async function runChapterVideoJob({ title, type, chapterNo, text, lenType }) {
+  const per = clipSec();
+  const targetSec = chapterVideoSec(text, lenType);
+  const count = Math.max(1, Math.ceil(targetSec / per));
+  state.plan[chapterNo] = count;
+  refreshGroupHead(chapterNo);
+  setVideoStatus(`第 ${chapterNo} 章视频：计划 ${fmtDuration(targetSec)}（${count} 段 × ${per} 秒），正在拆分镜…`);
+
+  const shots = await buildStoryboard({ title, type, chapterNo, text, count });
+  const body = videoGroupEl(chapterNo).querySelector('.video-group-body');
+
+  for (let i = 0; i < shots.length; i++) {
+    const shotNo = i + 1;
+    if (state.videos.some(v => v.chapter === chapterNo && v.shot === shotNo && v.dataUrl)) continue;
+    setVideoStatus(`第 ${chapterNo} 章视频：生成第 ${shotNo}/${shots.length} 段（每段 ${per} 秒，单段约需 1~2 分钟）…`);
+
+    const item = document.createElement('div');
+    item.className = 'video-item';
+    const cap = document.createElement('div');
+    cap.className = 'cap';
+    cap.textContent = `第 ${shotNo} 段：${shots[i]} · ⏳ 生成中`;
+    item.appendChild(cap);
+    body.appendChild(item);
+
+    try {
+      const taskId = await createVideoTask(`${type}短剧镜头，电影质感，唯美氛围：${shots[i]}`);
+      const url = await pollVideoTask(taskId);
+      const dataUrl = await blobToDataUrl(await (await fetch(url)).blob());
+      state.videos.push({ chapter: chapterNo, shot: shotNo, sec: per, caption: shots[i], dataUrl });
+      const v = document.createElement('video');
+      v.src = dataUrl; v.controls = true; v.preload = 'metadata';
+      item.prepend(v);
+      cap.textContent = `第 ${shotNo} 段：${shots[i]} · ✅ 已入库`;
+    } catch (e) {
+      cap.textContent = `第 ${shotNo} 段：${shots[i]} · ❌ ${e.message}`;
+    }
+    refreshGroupHead(chapterNo);
+  }
+  refreshGroupHead(chapterNo);
+}
+
+/* 分镜：按章节文字顺序分批要，保证画面跟着剧情走 */
+async function buildStoryboard({ title, type, chapterNo, text, count }) {
+  const BATCH = 10;
+  const shots = [];
+  const len = text.length || 1;
+  for (let i = 0; i < count; i += BATCH) {
+    const k = Math.min(BATCH, count - i);
+    const from = Math.floor(len * i / count);
+    const to = Math.floor(len * (i + k) / count);
+    const excerpt = (text.slice(from, to) || text).slice(0, 1600);
+    const before = shots.length;
+    try {
+      const res = await fetch(aiBase() + '/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
+        body: JSON.stringify({
+          model: aiModel(),
+          messages: [
+            { role: 'system', content: `你是${type}短剧导演。把给出的这一段小说改成 ${k} 个连续的电影分镜，画面要具体（人物动作、场景、光线、镜头感），每个分镜一句中文、不超过 60 字，按剧情顺序。只输出 JSON 数组，形如 ["分镜1","分镜2"]，不要解释。` },
+            { role: 'user', content: `书名：《${title}》\n第 ${chapterNo} 章的其中一段（全章共 ${count} 个分镜，这里要第 ${i + 1}~${i + k} 个）：\n${excerpt}` },
+          ],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const raw = data.choices?.[0]?.message?.content?.trim() || '';
+        const m = raw.match(/\[[\s\S]*\]/);
+        let arr = [];
+        try { arr = JSON.parse(m ? m[0] : raw); } catch { arr = raw.split('\n'); }
+        arr.filter(s => typeof s === 'string' && s.trim())
+          .map(s => s.replace(/^["'\s\d.、\-]+|["'\s]+$/g, '').trim())
+          .filter(Boolean).slice(0, k)
+          .forEach(s => shots.push(s));
+      }
+    } catch { /* 分镜失败就用正文原句兜底 */ }
+    if (shots.length < before + k) {
+      fallbackShots(excerpt, before + k - shots.length).forEach(s => shots.push(s));
+    }
+  }
+  return shots.slice(0, count);
+}
+
+/* 分镜兜底：直接按正文原句切 */
+function fallbackShots(excerpt, k) {
+  const sentences = (excerpt || '').split(/(?<=[。！？…\n])/).map(s => s.trim()).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < k; i++) {
+    const s = sentences.length ? sentences[Math.floor(i * sentences.length / k)] : '';
+    out.push((s || excerpt || '小说情节镜头').slice(0, 60));
+  }
+  return out;
+}
+
+/* 一键补生成：编辑区里还没生成视频的章节，逐章排队 */
+document.getElementById('genVideoBtn').onclick = () => {
+  const body = document.getElementById('genBody').value.trim();
+  if (!body) return alert('还没有正文，先生成小说内容再做视频。');
+  const type = document.getElementById('genType').value;
+  const lenType = document.getElementById('genLengthType').value;
+  const title = document.getElementById('finalTitle').value.trim() || document.getElementById('genTitle').value.trim();
+  const chapters = splitChapters(body);
+  let queued = 0;
+  chapters.forEach((ch, i) => {
+    const no = chapterNoOf(ch, i);
+    if (state.videos.some(v => v.chapter === no)) return;
+    enqueueChapterVideo({ title, type, chapterNo: no, text: ch, lenType });
+    queued++;
+  });
+  if (!queued) setVideoStatus('编辑区里的章节都已经生成过视频了。');
+  else setVideoStatus(`已把 ${queued} 章加入视频队列，会一章接一章生成（单章视频不能单独导入/导出，整本合集才走 .sp）。`);
 };
 
-/* 提交视频生成任务（异步） */
+/* 提交视频生成任务（异步），单段时长取配置的最大值 */
 async function createVideoTask(prompt) {
   const res = await fetch(aiBase() + '/videos/generations', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
     body: JSON.stringify({
-      model: DEFAULT_VIDEO_MODEL,
+      model: videoModel(),
       prompt: prompt.slice(0, 512),
       quality: 'speed',
       with_audio: false,
       size: '1280x720',
-      duration: 5,
+      duration: clipSec(),
     }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error('提交失败：' + (data.error?.message || res.status));
-  if (data.task_status === 'SUCCESS') return data.id;
   return data.id;
 }
 
 /* 轮询任务直到成功，返回视频 url */
-async function pollVideoTask(id, maxMs = 4 * 60 * 1000) {
+async function pollVideoTask(id, maxMs = 10 * 60 * 1000) {
   const t0 = Date.now();
   let last = '';
   while (Date.now() - t0 < maxMs) {
-    await new Promise(r => setTimeout(r, 8000));
+    await new Promise(r => setTimeout(r, 6000));
     const res = await fetch(aiBase() + '/videos/generations/' + id, {
       headers: { 'Authorization': 'Bearer ' + aiKey() },
     });
@@ -747,6 +1059,10 @@ async function pollVideoTask(id, maxMs = 4 * 60 * 1000) {
     if (st === 'FAIL') throw new Error(data.error?.message || '生成失败');
   }
   throw new Error('超时（视频仍在生成，请稍后重试）');
+}
+
+function blobToDataUrl(blob) {
+  return new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
 }
 
 /* 加密开关 */
@@ -764,7 +1080,7 @@ function currentDraftBook() {
   };
 }
 
-/* 导出：整本书 .xs/.vxs + 单章 .zj/.vzj */
+/* 导出：整本书 .xs/.vxs + 单章 .zj/.vzj + 整本视频合集 .sp/.vsp */
 document.getElementById('downloadXsBtn').onclick = () => {
   const b = currentDraftBook();
   downloadFile(b.title + '.xs', buildXs(b));
@@ -784,6 +1100,19 @@ document.getElementById('downloadVzjBtn').onclick = async () => {
   const pw = document.getElementById('encPw').value;
   if (!pw) return alert('请先设置加密密码');
   downloadFile(title + '-单章.vzj', await buildVzj(lastChapterText(), pw));
+};
+/* 视频合集与小说同名导出；单章视频不提供导出 */
+document.getElementById('downloadSpBtn').onclick = () => {
+  const b = currentDraftBook();
+  if (!b.videos.length) return alert('还没有生成视频，无法导出合集');
+  downloadFile(b.title + '.sp', buildSp(b));
+};
+document.getElementById('downloadVspBtn').onclick = async () => {
+  const b = currentDraftBook();
+  if (!b.videos.length) return alert('还没有生成视频，无法导出合集');
+  const pw = document.getElementById('encPw').value;
+  if (!pw) return alert('请先设置加密密码');
+  downloadFile(b.title + '.vsp', await buildVsp(b, pw));
 };
 
 /* ---------- 上传到 GitHub 书店 ---------- */
@@ -920,3 +1249,9 @@ async function ghDelete(repo, token, path) {
 document.getElementById('readerModal').hidden = true; // 确保弹窗默认关闭
 refreshUserChip();
 renderShelf();
+updateVideoPlanLabel();
+/* 从 IndexedDB 异步加载书架 */
+(async () => {
+  state.shelf = await idbGet('xs_shelf', []);
+  renderShelf();
+})();

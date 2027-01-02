@@ -16,7 +16,7 @@
     </div>
     <div class="topbar-right">
       <span class="user-chip" id="userChip" hidden></span>
-      <button class="btn ghost small" id="importBtn" title="导入 .xs / .vxs">导入</button>
+      <button class="btn ghost small" id="importBtn" title="导入 .xs / .vxs / .sp / .vsp">导入</button>
     </div>
   </header>
 
@@ -84,10 +84,23 @@
           <h3>AI 模型设置</h3>
           <button class="btn ghost small" id="adminLogoutBtn">退出登录</button>
         </div>
-        <p class="hint small">已预置智谱（智谱AI）免费模型：文本 <code>glm-4.5-flash</code> · 生图 <code>cogview-3-flash</code>。你只需填一个 API Key 即可使用。</p>
+        <p class="hint small">已预置智谱（智谱AI）免费模型：文本 <code>glm-4.5-flash</code> · 生图 <code>cogview-3-flash</code> · 视频 <code>cogvideox-flash</code>。你只需填一个 API Key 即可使用。</p>
         <label>智谱 AI API Key（必填，注册 bigmodel.cn 免费获取）
           <input type="password" id="cfgAiKey" class="input" placeholder="在 bigmodel.cn → API Keys 创建，形如 xxx.yyy">
         </label>
+        <details class="adv" open>
+          <summary>视频生成配置（每章视频 / 整本合集）</summary>
+          <label>每次生成秒数（已调到模型上限）
+            <select id="cfgVideoSec" class="input">
+              <option value="10" selected>10 秒（最大，推荐）</option>
+              <option value="5">5 秒</option>
+            </select>
+          </label>
+          <p class="hint small">每章视频时长按本章字数推算（5~20 分钟），因此一章需要连续生成很多个 10 秒片段；写完一章就开始生成这一章，不会拖到全书最后。</p>
+          <label>视频模型名称
+            <input type="text" id="cfgVideoModel" class="input" placeholder="cogvideox-flash">
+          </label>
+        </details>
         <details class="adv">
           <summary>高级设置（一般不用改）</summary>
           <label>AI API Base URL
@@ -203,25 +216,22 @@
             <button class="btn ghost" id="downloadZjBtn">⬇ 导出本章 .zj</button>
             <button class="btn ghost" id="downloadVxsBtn">🔒 加密导出 .vxs</button>
             <button class="btn ghost" id="downloadVzjBtn">🔒 加密本章 .vzj</button>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" id="downloadSpBtn">🎬 导出合集 .sp</button>
+            <button class="btn ghost" id="downloadVspBtn">🔒 加密合集 .vsp</button>
             <button class="btn primary" id="uploadBtn">🚀 上传到书店</button>
           </div>
           <div id="uploadStatus" class="hint small"></div>
         </div>
 
-        <!-- 短剧视频：用 CogVideoX-Flash 把正文逐段生成短剧片段，可逐一下载后自行合并 -->
+        <!-- 章节视频：每章写完自动开始生成，单章 5~20 分钟；整本合集可导出 .sp/.vsp -->
         <div class="editor-wrap" id="videoWrap" hidden>
-          <label>🎬 生成短剧视频（智谱 CogVideoX-Flash 免费模型）</label>
-          <p class="hint small">AI 会把正文拆成一个个镜头，逐一生成短剧片段（每段约 5 秒）并<b>直接嵌入本书</b>。可多次点击、按章节累积，凑成 10~20 分钟的整本短剧。导出 .xs 时视频一起打包，导入即带回。</p>
-          <label>本次生成几个镜头
-            <select id="genShotCount" class="input">
-              <option value="5">5 个（约 25 秒）</option>
-              <option value="8" selected>8 个（约 40 秒）</option>
-              <option value="12">12 个（约 1 分钟）</option>
-              <option value="20">20 个（约 1 分 40 秒）</option>
-            </select>
-          </label>
+          <label>🎬 章节视频（CogVideoX-Flash，随写随生成）</label>
+          <p class="hint small">每写完一章，立刻为这一章生成配套视频并挂到该章末尾；单章按字数与长篇/短篇控制在 <b>5~20 分钟</b>，每段 10 秒（模型最大）。单章视频不能单独导入/导出，整本合集才保存为与小说同名的 <code>书名.sp</code>，加密版为 <code>书名.vsp</code>。</p>
+          <div id="videoPlan" class="hint small"></div>
           <div class="btn-row">
-            <button class="btn" id="genVideoBtn">🎬 生成本章短剧片段</button>
+            <button class="btn" id="genVideoBtn">🎬 给还没视频的章节补生成</button>
           </div>
           <div id="videoStatus" class="hint small"></div>
           <div id="videoList" class="video-list"></div>
@@ -258,14 +268,16 @@
     <div class="reader-videos" id="readerVideos"></div>
   </div>
   <div class="reader-bar">
+    <button class="btn ghost small" id="readerCollection" hidden>🎬 合集</button>
     <button class="btn ghost small" id="readerExport">导出 .xs</button>
+    <button class="btn ghost small" id="readerSpExport" hidden>导出合集 .sp</button>
     <span class="reader-page-info" id="readerPageInfo"></span>
     <button class="btn danger small" id="readerDelete">删除</button>
   </div>
 </div>
 
 <!-- 隐藏的文件输入 -->
-<input type="file" id="filePicker" accept=".xs,.vxs" hidden>
+<input type="file" id="filePicker" accept=".xs,.vxs,.sp,.vsp" hidden>
 
 <script src="app.js"></script>
 </body>
