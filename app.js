@@ -1018,8 +1018,8 @@ document.getElementById('genCoverBtn').onclick = async () => {
   }
 };
 
-/* ---------- 视频：Agnes Video 2.5 ---------- */
-const DEFAULT_VIDEO_MODEL = 'agnes-video-2.5';
+/* ---------- 视频：Agnes Video 2.5 Flash（完全免费，不耗积分） ---------- */
+const DEFAULT_VIDEO_MODEL = 'agnes-video-2.5-flash';
 const CLIP_SEC_MAX = 12;            // Agnes 单次生成时长上限：12 秒
 
 function clipSec() { return state.cfg.videoSec === 5 ? 5 : CLIP_SEC_MAX; }
