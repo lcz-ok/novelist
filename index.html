@@ -73,6 +73,10 @@
           <input type="password" id="adminPass" class="input" placeholder="••••••">
         </label>
         <div id="adminLoginErr" class="err" hidden></div>
+        <label class="row" style="align-items:center;gap:6px;margin:8px 0">
+          <input type="checkbox" id="adminRemember" style="width:auto">
+          <span class="hint small">记住账号密码（1 个月内免输入）</span>
+        </label>
         <button class="btn primary block" id="adminLoginBtn">登录</button>
         <p class="hint small">管理员账号由系统设定。</p>
       </div>
@@ -238,8 +242,8 @@
 
         <!-- 章节视频：每章写完自动开始生成，单章 5~20 分钟；整本合集可导出 .sp/.vsp -->
         <div class="editor-wrap" id="videoWrap" hidden>
-          <label>🎬 章节视频（CogVideoX-Flash，随写随生成）</label>
-          <p class="hint small">每写完一章，立刻为这一章生成配套视频并挂到该章末尾；单章按字数与长篇/短篇控制在 <b>5~20 分钟</b>，每段 10 秒（模型最大）。单章视频不能单独导入/导出；整本合集导出时按章节自动平分成上下两集（如 11 章 → 上集前 5 章、下集后 6 章），存为 <code>书名-上.sp</code> / <code>书名-下.sp</code>，加密为 <code>.vsp</code>。</p>
+          <label>🎬 章节视频（Agnes Video 2.5 Flash，随写随生成）</label>
+          <p class="hint small">每写完一章，立刻为这一章生成配套视频并挂到该章末尾；单章按字数与长篇/短篇控制在 <b>5~20 分钟</b>，每段 12 秒（模型最大）。单章视频不能单独导入/导出；整本合集导出时按章节自动平分成上下两集（如 11 章 → 上集前 5 章、下集后 6 章），存为 <code>书名-上.sp</code> / <code>书名-下.sp</code>，加密为 <code>.vsp</code>。</p>
           <div id="videoPlan" class="hint small"></div>
           <div class="btn-row">
             <button class="btn" id="genVideoBtn">🎬 给还没视频的章节补生成</button>

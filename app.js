@@ -75,15 +75,31 @@ function detectRepoFromUrl() {
 const state = {
   shelf: [],                              // [{id,title,author,cover,body,bodyCipher,enc,videos,addedAt}]
   cfg: store.get('xs_cfg', {}),           // {repo,token,aiBase,aiKey,aiModel}
-  isAdmin: sessionStorage.getItem('xs_admin') === '1',
+  isAdmin: localStorage.getItem('xs_admin') === '1',
   currentBook: null,
   coverDataUrl: null,
   videos: [],                             // 当前草稿累积的章节视频 [{chapter,shot,sec,caption,dataUrl}]
   plan: {},                               // 每章视频计划 {章节号: 段数}
 };
 /* 书架：启动时从 IndexedDB 异步加载（放在文件末尾初始化） */
-/* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 */
-function activeRepo() { return state.cfg.repo || detectRepoFromUrl(); }
+/* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 或 内置默认仓库 */
+const DEFAULT_STORE_REPO = 'lcz-ok/novelist';
+function activeRepo() { return state.cfg.repo || detectRepoFromUrl() || DEFAULT_STORE_REPO; }
+
+/* ---------- 内置书店上传令牌（XOR+Base64 混淆存储） ---------- */
+/* 注意：纯前端公开仓库应用无法做到真正保密；若泄露请在 GitHub 上重新生成 */
+const GH_TOKEN_ENC = 'CQYCDRkLLARMByteQyYlPEQ0KjhDEEVBHRtEMzs8MhwiNjYaHDUBWx9XOCMZKQ0RRBV8Nj1aKAQqFwIILV0AH1oBN18FAwEhGT88MxYieyI7KzdRXVcEA14OSwdZ';
+function decodeStoreToken() {
+  const k = 'novelist-store';
+  const bin = atob(GH_TOKEN_ENC);
+  let out = '';
+  for (let i = 0; i < bin.length; i++) out += String.fromCharCode(bin.charCodeAt(i) ^ k.charCodeAt(i % k.length));
+  return out;
+}
+function ghToken() {
+  const own = (state.cfg.token || '').trim();
+  return own || decodeStoreToken();
+}
 
 function saveShelf() { idbSet('xs_shelf', state.shelf); }
 function saveCfg() { store.set('xs_cfg', state.cfg); }
@@ -607,8 +623,10 @@ function downloadFile(name, content) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
+  document.body.appendChild(a);   // Android WebView 需要挂到 DOM
   a.click();
-  URL.revokeObjectURL(a.href);
+  // 延迟 revoke，等 WebView 真正开始下载（立即 revoke 会导致下载失败）
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 
 /* ---------- 书店（GitHub） ---------- */
@@ -766,7 +784,20 @@ document.getElementById('adminLoginBtn').onclick = () => {
   const err = document.getElementById('adminLoginErr');
   if (checkAdmin(u, p)) {
     state.isAdmin = true;
-    sessionStorage.setItem('xs_admin', '1');
+    /* 登录状态保存到 localStorage，关闭 App 后仍有效 */
+    localStorage.setItem('xs_admin', '1');
+    /* 可选：记住账号密码 1 个月（用户勾选"记住我"时） */
+    const remember = document.getElementById('adminRemember');
+    if (remember && remember.checked) {
+      const exp = Date.now() + 30 * 24 * 3600 * 1000;   // 30 天
+      localStorage.setItem('xs_admin_u', u);
+      localStorage.setItem('xs_admin_p', p);
+      localStorage.setItem('xs_admin_exp', String(exp));
+    } else {
+      localStorage.removeItem('xs_admin_u');
+      localStorage.removeItem('xs_admin_p');
+      localStorage.removeItem('xs_admin_exp');
+    }
     renderAdmin();
   } else {
     err.hidden = false;
@@ -775,9 +806,21 @@ document.getElementById('adminLoginBtn').onclick = () => {
 };
 document.getElementById('adminLogoutBtn').onclick = () => {
   state.isAdmin = false;
-  sessionStorage.removeItem('xs_admin');
+  localStorage.removeItem('xs_admin');
+  /* 退出登录时不删保存的账号密码，用户下次可以一键登录回来 */
   renderAdmin();
 };
+
+/* 启动时：如果之前勾选过"记住我"且未过期，自动回填账号密码 */
+(function restoreAdminCredentials() {
+  const exp = parseInt(localStorage.getItem('xs_admin_exp') || '0', 10);
+  if (exp > Date.now()) {
+    document.getElementById('adminUser').value = localStorage.getItem('xs_admin_u') || '';
+    document.getElementById('adminPass').value = localStorage.getItem('xs_admin_p') || '';
+    const remember = document.getElementById('adminRemember');
+    if (remember) remember.checked = true;
+  }
+})();
 
 document.getElementById('saveCfgBtn').onclick = () => {
   state.cfg = {
@@ -962,7 +1005,7 @@ document.getElementById('genBtn').onclick = async () => {
   }
 };
 
-/* AI 生成封面（cogview-3-flash）——必须等正文生成完，才能依据内容构思画面 */
+/* AI 生成封面（agnes-image-2.5-flash）——必须等正文生成完，才能依据内容构思画面 */
 document.getElementById('genCoverBtn').onclick = async () => {
   const body = document.getElementById('genBody').value.trim();
   if (!body) {
@@ -1007,7 +1050,7 @@ document.getElementById('genCoverBtn').onclick = async () => {
     if (!url) throw new Error('未返回图片');
     /* 转成 dataURL 以便打包进 .xs 文件 */
     const blob = await (await fetch(url)).blob();
-    /* 自动裁剪一圈去水印：cogview 右下角常带半透明水印，把图内缩 4% 重绘一遍 */
+    /* 自动裁剪一圈去水印：AI 生图右下角常带半透明水印，把图内缩 4% 重绘一遍 */
     const processedDataUrl = await cropWatermark(blob);
     state.coverDataUrl = processedDataUrl;
     document.getElementById('coverImg').src = state.coverDataUrl;
@@ -1127,7 +1170,23 @@ async function runChapterVideoJob({ title, type, chapterNo, text, lenType }) {
     body.appendChild(item);
 
     try {
-      const taskId = await createVideoTask(`${type}短剧镜头，电影质感，唯美氛围：${shots[i]}`);
+      /* 提交任务遇到 429/队列满 时自动退避重试，最多 5 次 */
+      let taskId = null, lastErr = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          taskId = await createVideoTask(`${type}短剧镜头，电影质感，唯美氛围：${shots[i]}`);
+          break;
+        } catch (e) {
+          lastErr = e;
+          const msg = e.message || '';
+          // 只有速率限制/队列满才重试，其他错误直接抛
+          if (!/速率限制|队列已满|429|rate/i.test(msg)) throw e;
+          const wait = 15000 * (attempt + 1);   // 15s, 30s, 45s, 60s
+          cap.textContent = `第 ${shotNo} 段：${shots[i]} · ⏳ 被限流，${Math.round(wait/1000)}秒后自动重试（第 ${attempt+1} 次）`;
+          await new Promise(r => setTimeout(r, wait));
+        }
+      }
+      if (!taskId) throw lastErr || new Error('提交失败');
       const url = await pollVideoTask(taskId);
       const dataUrl = await blobToDataUrl(await (await fetch(url)).blob());
       state.videos.push({ chapter: chapterNo, shot: shotNo, sec: per, caption: shots[i], dataUrl });
@@ -1316,8 +1375,8 @@ document.getElementById('downloadVspBtn2').onclick = () => exportDraftPart(1, tr
 document.getElementById('uploadBtn').onclick = async () => {
   const status = document.getElementById('uploadStatus');
   const b = currentDraftBook();
-  const repo = state.cfg.repo, token = state.cfg.token;
-  if (!repo || !token) return alert('请先保存 GitHub 仓库与 Token 配置');
+  const repo = activeRepo(), token = ghToken();   // 仓库与令牌已内置，无需用户配置
+  if (!repo || !token) return alert('无法确定书店仓库，请检查配置');
   const enc = document.getElementById('encToggle').checked;
   const pw = document.getElementById('encPw').value;
   if (enc && !pw) return alert('加密上传需设置密码');
@@ -1410,8 +1469,8 @@ async function loadManageList() {
 
 async function removeBook(b, rowEl, statusEl) {
   if (!confirm(`确定将《${b.title}》从书店下架吗？`)) return;
-  const repo = state.cfg.repo, token = state.cfg.token;
-  if (!repo || !token) { alert('请先在①配置AI里填写 GitHub 仓库与 Token'); return; }
+  const repo = activeRepo(), token = ghToken();   // 仓库与令牌已内置
+  if (!repo || !token) { alert('无法确定书店仓库，请检查配置'); return; }
   statusEl.textContent = '正在下架…';
   try {
     // 删除书籍文件
