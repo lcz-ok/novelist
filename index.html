@@ -207,6 +207,17 @@
           </div>
           <div id="uploadStatus" class="hint small"></div>
         </div>
+
+        <!-- 短剧视频：用 CogVideoX-Flash 把正文逐段生成短剧片段，可逐一下载后自行合并 -->
+        <div class="editor-wrap" id="videoWrap" hidden>
+          <label>🎬 生成短剧视频（智谱 CogVideoX-Flash 免费模型）</label>
+          <p class="hint small">AI 会把正文拆成一个个镜头，逐一生成短剧片段（每段约 5 秒）。生成后可逐一保存，再用任意剪辑软件把它们按顺序合并成完整短剧。</p>
+          <div class="btn-row">
+            <button class="btn" id="genVideoBtn">🎬 生成本章短剧片段</button>
+          </div>
+          <div id="videoStatus" class="hint small"></div>
+          <div id="videoList" class="video-list"></div>
+        </div>
       </div>
 
       <!-- ③ 管理图书 -->

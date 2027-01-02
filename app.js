@@ -513,6 +513,7 @@ document.getElementById('genBtn').onclick = async () => {
       prevChapter = text;
       document.getElementById('genBody').value = allParts.join('\n\n');
       document.getElementById('editorWrap').hidden = false;
+      document.getElementById('videoWrap').hidden = false;
     }
     const full = allParts.join('\n\n');
     const actual = full.replace(/\s/g, '').length;
@@ -572,6 +573,105 @@ document.getElementById('genCoverBtn').onclick = async () => {
     status.textContent = '封面生成失败：' + err.message;
   }
 };
+
+/* ---------- 短剧视频：CogVideoX-Flash（智谱免费视频模型） ---------- */
+const DEFAULT_VIDEO_MODEL = 'cogvideox-flash';
+
+document.getElementById('genVideoBtn').onclick = async () => {
+  const status = document.getElementById('videoStatus');
+  const list = document.getElementById('videoList');
+  const body = document.getElementById('genBody').value.trim();
+  const title = document.getElementById('finalTitle').value.trim() || document.getElementById('genTitle').value.trim();
+  const type = document.getElementById('genType').value;
+  if (!body) return alert('还没有正文，先生成小说内容再做短剧。');
+  status.textContent = 'AI 正在把正文拆成一个个镜头…';
+  list.innerHTML = '';
+  try {
+    /* 第一步：让文本模型把正文拆成 N 个分镜提示词（每个 ≤512 字符） */
+    const splitRes = await fetch(aiBase() + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
+      body: JSON.stringify({
+        model: aiModel(),
+        messages: [
+          { role: 'system', content: `你是短剧导演。把给出的${type}小说正文改写成 3~5 个电影分镜。每个分镜用一句不超过 80 字的中文画面描述（含人物动作、场景、光线），适合 AI 生成视频。只输出 JSON 数组，形如 ["分镜1","分镜2"]，不要解释。` },
+          { role: 'user', content: `书名：《${title}》\n正文：\n${body.slice(0, 2000)}` },
+        ],
+      }),
+    });
+    if (!splitRes.ok) throw new Error('分镜请求失败 HTTP ' + splitRes.status);
+    const splitData = await splitRes.json();
+    const raw = splitData.choices?.[0]?.message?.content?.trim() || '[]';
+    const m = raw.match(/\[[\s\S]*\]/);
+    let shots = [];
+    try { shots = JSON.parse(m ? m[0] : raw); } catch { shots = raw.split('\n').filter(Boolean).slice(0, 5); }
+    shots = shots.filter(s => typeof s === 'string' && s.trim()).slice(0, 6);
+    if (!shots.length) throw new Error('AI 没有给出有效分镜');
+
+    status.textContent = `共 ${shots.length} 个镜头，正在逐一生成（每个约需 1~2 分钟）…`;
+
+    /* 第二步：逐个调用视频异步接口并轮询 */
+    for (let i = 0; i < shots.length; i++) {
+      const shot = shots[i];
+      const prompt = `${type}短剧镜头，电影质感，唯美氛围：${shot}`;
+      const item = document.createElement('div');
+      item.className = 'video-item';
+      item.innerHTML = `<div class="cap">镜头 ${i + 1}/${shots.length}：${shot}</div><div class="cap" style="color:#b45309">⏳ 生成中…</div>`;
+      list.appendChild(item);
+      try {
+        const task = await createVideoTask(prompt);
+        const videoUrl = await pollVideoTask(task);
+        item.querySelector('.cap:last-child').innerHTML = `✅ 完成 · <a href="${videoUrl}" download="${title}-镜头${i + 1}.mp4" target="_blank">下载 mp4</a>`;
+        const v = document.createElement('video');
+        v.src = videoUrl; v.controls = true;
+        item.prepend(v);
+      } catch (e) {
+        item.querySelector('.cap:last-child').textContent = '❌ 该镜头失败：' + e.message;
+      }
+      status.textContent = `进度 ${i + 1}/${shots.length}…`;
+    }
+    status.textContent = `✓ 全部完成！按顺序下载上面的 mp4，用剪辑软件合并即为整本短剧。`;
+  } catch (err) {
+    status.textContent = '短剧生成失败：' + err.message;
+  }
+};
+
+/* 提交视频生成任务（异步） */
+async function createVideoTask(prompt) {
+  const res = await fetch(aiBase() + '/videos/generations', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
+    body: JSON.stringify({
+      model: DEFAULT_VIDEO_MODEL,
+      prompt: prompt.slice(0, 512),
+      quality: 'speed',
+      with_audio: false,
+      size: '1280x720',
+      duration: 5,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error('提交失败：' + (data.error?.message || res.status));
+  if (data.task_status === 'SUCCESS') return data.id;
+  return data.id;
+}
+
+/* 轮询任务直到成功，返回视频 url */
+async function pollVideoTask(id, maxMs = 4 * 60 * 1000) {
+  const t0 = Date.now();
+  let last = '';
+  while (Date.now() - t0 < maxMs) {
+    await new Promise(r => setTimeout(r, 8000));
+    const res = await fetch(aiBase() + '/videos/generations/' + id, {
+      headers: { 'Authorization': 'Bearer ' + aiKey() },
+    });
+    const data = await res.json();
+    const st = data.task_status || last; last = st;
+    if (st === 'SUCCESS') return data.video_url;
+    if (st === 'FAIL') throw new Error(data.error?.message || '生成失败');
+  }
+  throw new Error('超时（视频仍在生成，请稍后重试）');
+}
 
 /* 加密开关 */
 document.getElementById('encToggle').onchange = (e) => {
