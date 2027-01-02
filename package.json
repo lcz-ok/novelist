@@ -1,6 +1,6 @@
 {
   "name": "novelist",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "description": "小说器 —— 阅读与创作应用（书架 / 书店 / 管理员 AI 生成）",
   "main": "electron/main.js",
   "author": "刘宸至 <Lczdyx2026@163.com>",

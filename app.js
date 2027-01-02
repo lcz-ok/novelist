@@ -619,24 +619,53 @@ function importToShelf(data) {
 }
 
 function downloadFile(name, content) {
-  const blob = new Blob([content], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = name;
-  document.body.appendChild(a);   // Android WebView 需要挂到 DOM
-  a.click();
-  // 延迟 revoke，等 WebView 真正开始下载（立即 revoke 会导致下载失败）
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  /* Android WebView 对 blob: 下载支持不稳定，改用"弹窗显示内容 + 长按复制"兜底 */
+  try {
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+  } catch { /* 某些 WebView 直接抛错，走弹窗兜底 */ }
+  /* 弹窗兜底：让用户看到文件名并可以长按复制内容 */
+  const modal = document.createElement('div');
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+  modal.innerHTML = `
+    <div style="background:#fff;border-radius:12px;max-width:500px;width:100%;max-height:80vh;display:flex;flex-direction:column">
+      <div style="padding:16px;border-bottom:1px solid #eee;font-weight:bold">📄 ${name}</div>
+      <div style="padding:12px;flex:1;overflow:auto;font-size:12px;color:#666">
+        <p style="margin:0 0 8px">如果没有自动下载，请长按下方文本全选复制，保存为同名文件：</p>
+        <textarea readonly style="width:100%;height:200px;font-size:11px;border:1px solid #ddd;border-radius:6px;padding:8px"></textarea>
+      </div>
+      <div style="padding:12px;border-top:1px solid #eee;text-align:right">
+        <button class="btn primary" style="padding:8px 20px">关闭</button>
+      </div>
+    </div>`;
+  modal.querySelector('textarea').value = content;
+  modal.querySelector('button').onclick = () => modal.remove();
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  document.body.appendChild(modal);
 }
 
 /* ---------- 书店（GitHub） ---------- */
 async function fetchCatalog() {
   const repo = activeRepo();
   if (!repo) throw new Error('未能识别书店仓库');
-  const url = `https://raw.githubusercontent.com/${repo}/${STORE_BRANCH}/store/catalog.json`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error('目录不存在或为空（HTTP ' + res.status + '）');
-  return res.json();
+  /* 加时间戳绕过 raw.githubusercontent 的 CDN 缓存（刚上传的书能立即看到） */
+  const url = `https://raw.githubusercontent.com/${repo}/${STORE_BRANCH}/store/catalog.json?t=${Date.now()}`;
+  /* 网络抖动时重试 2 次 */
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error('目录不存在或为空（HTTP ' + res.status + '）');
+      return await res.json();
+    } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 2000)); }
+  }
+  throw lastErr || new Error('网络请求失败');
 }
 
 async function refreshStore() {
@@ -1331,7 +1360,7 @@ function currentDraftBook() {
   };
 }
 
-/* 导出：整本书 .xs/.vxs + 单章 .zj/.vzj + 整本视频合集 .sp/.vsp */
+/* 导出：只保留整本书 .xs/.vxs（不含视频）+ 整本视频合集 .sp/.vsp */
 document.getElementById('downloadXsBtn').onclick = () => {
   const b = currentDraftBook();
   downloadFile(b.title + '.xs', buildXs(b));
@@ -1341,16 +1370,6 @@ document.getElementById('downloadVxsBtn').onclick = async () => {
   const pw = document.getElementById('encPw').value;
   if (!pw) return alert('请先设置加密密码');
   downloadFile(b.title + '.vxs', await buildVxs(b, pw));
-};
-document.getElementById('downloadZjBtn').onclick = () => {
-  const title = document.getElementById('finalTitle').value.trim() || 'chapter';
-  downloadFile(title + '-单章.zj', buildZj(lastChapterText()));
-};
-document.getElementById('downloadVzjBtn').onclick = async () => {
-  const title = document.getElementById('finalTitle').value.trim() || 'chapter';
-  const pw = document.getElementById('encPw').value;
-  if (!pw) return alert('请先设置加密密码');
-  downloadFile(title + '-单章.vzj', await buildVzj(lastChapterText(), pw));
 };
 /* 视频合集与小说同名导出（自动平分上下两集）；单章视频不提供导出 */
 async function exportDraftPart(index, encrypted) {
