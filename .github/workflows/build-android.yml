@@ -9,6 +9,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -65,10 +67,11 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Attach APK to Release
-        uses: svenstaro/upload-release-action@v2
-        with:
-          repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: android/app/build/outputs/apk/debug/app-debug.apk
-          asset_name: 小说器-1.0.0-android.apk
-          tag: ${{ github.ref_name }}
-          overwrite: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "小说器 ${TAG#v}" --notes "小说器 ${TAG#v}"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "Novelist-${TAG#v}-android.apk"
+          gh release upload "$TAG" "Novelist-${TAG#v}-android.apk" -R "$GITHUB_REPOSITORY" --clobber

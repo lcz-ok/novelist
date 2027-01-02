@@ -218,8 +218,10 @@
             <button class="btn ghost" id="downloadVzjBtn">🔒 加密本章 .vzj</button>
           </div>
           <div class="btn-row">
-            <button class="btn ghost" id="downloadSpBtn">🎬 导出合集 .sp</button>
-            <button class="btn ghost" id="downloadVspBtn">🔒 加密合集 .vsp</button>
+            <button class="btn ghost" id="downloadSpBtn">🎬 导出上集 .sp</button>
+            <button class="btn ghost" id="downloadSpBtn2">🎬 导出下集 .sp</button>
+            <button class="btn ghost" id="downloadVspBtn">🔒 加密上集 .vsp</button>
+            <button class="btn ghost" id="downloadVspBtn2">🔒 加密下集 .vsp</button>
             <button class="btn primary" id="uploadBtn">🚀 上传到书店</button>
           </div>
           <div id="uploadStatus" class="hint small"></div>
@@ -228,7 +230,7 @@
         <!-- 章节视频：每章写完自动开始生成，单章 5~20 分钟；整本合集可导出 .sp/.vsp -->
         <div class="editor-wrap" id="videoWrap" hidden>
           <label>🎬 章节视频（CogVideoX-Flash，随写随生成）</label>
-          <p class="hint small">每写完一章，立刻为这一章生成配套视频并挂到该章末尾；单章按字数与长篇/短篇控制在 <b>5~20 分钟</b>，每段 10 秒（模型最大）。单章视频不能单独导入/导出，整本合集才保存为与小说同名的 <code>书名.sp</code>，加密版为 <code>书名.vsp</code>。</p>
+          <p class="hint small">每写完一章，立刻为这一章生成配套视频并挂到该章末尾；单章按字数与长篇/短篇控制在 <b>5~20 分钟</b>，每段 10 秒（模型最大）。单章视频不能单独导入/导出；整本合集导出时按章节自动平分成上下两集（如 11 章 → 上集前 5 章、下集后 6 章），存为 <code>书名-上.sp</code> / <code>书名-下.sp</code>，加密为 <code>.vsp</code>。</p>
           <div id="videoPlan" class="hint small"></div>
           <div class="btn-row">
             <button class="btn" id="genVideoBtn">🎬 给还没视频的章节补生成</button>
@@ -270,7 +272,6 @@
   <div class="reader-bar">
     <button class="btn ghost small" id="readerCollection" hidden>🎬 合集</button>
     <button class="btn ghost small" id="readerExport">导出 .xs</button>
-    <button class="btn ghost small" id="readerSpExport" hidden>导出合集 .sp</button>
     <span class="reader-page-info" id="readerPageInfo"></span>
     <button class="btn danger small" id="readerDelete">删除</button>
   </div>

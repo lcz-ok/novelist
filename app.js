@@ -2,7 +2,7 @@
 /* 格式说明：
  *  .xs  = 明文小说文件（JSON），本应用专用
  *  .vxs = 加密小说文件（JSON，内含加密正文），导入时需密码
- *  .sp  = 整本视频合集（JSON，与小说同名，1~2 小时），可导入/导出
+ *  .sp  = 视频合集（JSON，与小说同名，按章节自动平分成上下两集），可导入/导出
  *  .vsp = 加密视频合集，导入时需密码
  * 单章视频不单独导入/导出，只随 .sp / .vsp 合集走
  * 书店数据源：GitHub 上的 store/catalog.json，书籍文件 store/books/<id>.xs
@@ -201,7 +201,6 @@ async function openBook(book) {
   sel.onchange = () => loadChapter(+sel.value);
   const hasVideos = !!(book.videos && book.videos.length);
   document.getElementById('readerCollection').hidden = !hasVideos;
-  document.getElementById('readerSpExport').hidden = !hasVideos;
   document.getElementById('readerVideosWrap').hidden = true;
   loadChapter(0);
   // 只有视频合集、没有正文的书：直接打开合集
@@ -300,9 +299,12 @@ function renderCollection() {
   const box = document.getElementById('readerVideos');
   box.innerHTML = '';
   if (!list.length) { wrap.hidden = true; return; }
+  const b = state.currentBook;
+  const parts = splitCollectionParts(b);
   const total = list.reduce((a, v) => a + (v.sec || clipSec()), 0);
   document.getElementById('readerVideosInfo').textContent =
-    `🎬 整本合集 · 共 ${list.length} 段 · 总时长约 ${fmtDuration(total)}`;
+    `🎬 整本合集 · 共 ${list.length} 段 · 总时长约 ${fmtDuration(total)}` +
+    (parts.length > 1 ? '（分上下两集导出）' : '');
   let idx = 0;
   const item = document.createElement('div');
   item.className = 'video-item';
@@ -329,6 +331,37 @@ function renderCollection() {
   player.onended = () => { if (idx < list.length - 1) { play(idx + 1); player.play().catch(() => {}); } };
   row.append(prev, next);
   item.append(cap, player, row);
+
+  /* 只有整本合集能导出（单章视频不导出），按章节平分成上下两集 */
+  parts.forEach(p => {
+    if (!p.clips.length) return;
+    const sec = p.clips.reduce((a, v) => a + (v.sec || clipSec()), 0);
+    const chs = [...new Set(p.clips.map(v => v.chapter || 0))].sort((a, b) => a - b);
+    const name = p.label ? `${p.label}集` : '合集';
+    const blk = document.createElement('div');
+    blk.className = 'collection-part';
+    const line = document.createElement('div');
+    line.className = 'cap';
+    line.textContent = `${name} · 第 ${chs[0]}-${chs[chs.length - 1]} 章 · ${p.clips.length} 段 · 约 ${fmtDuration(sec)}`;
+    const btns = document.createElement('div');
+    btns.className = 'btn-row';
+    const plain = document.createElement('button');
+    plain.className = 'btn ghost small';
+    plain.textContent = `⬇ ${name} .sp`;
+    plain.onclick = () => downloadFile(collectionFileName(b.title, p.label, 'sp'), buildSp(b, p));
+    const enc = document.createElement('button');
+    enc.className = 'btn ghost small';
+    enc.textContent = `🔒 ${name} .vsp`;
+    enc.onclick = async () => {
+      const pw = prompt(`加密导出《${b.title}》${name}，请输入密码：`);
+      if (!pw) return;
+      downloadFile(collectionFileName(b.title, p.label, 'vsp'), await buildVsp(b, p, pw));
+    };
+    btns.append(plain, enc);
+    blk.append(line, btns);
+    item.appendChild(blk);
+  });
+
   box.appendChild(item);
 }
 
@@ -346,15 +379,6 @@ document.getElementById('readerDelete').onclick = () => {
 document.getElementById('readerExport').onclick = () => {
   const b = state.currentBook;
   downloadFile(b.title + '.xs', buildXs(b));
-};
-/* 只有整本合集（.sp / .vsp）支持导出，单章视频不导出 */
-document.getElementById('readerSpExport').onclick = async () => {
-  const b = state.currentBook;
-  if (!(b.videos || []).length) return alert('这本书还没有视频合集');
-  const pw = prompt(`导出视频合集（与小说同名）：\n· 直接点「确定」→ 明文 ${b.title}.sp\n· 输入密码 → 加密 ${b.title}.vsp`);
-  if (pw === null) return;
-  if (pw) downloadFile(b.title + '.vsp', await buildVsp(b, pw));
-  else downloadFile(b.title + '.sp', buildSp(b));
 };
 
 /* ---------- .xs/.vxs（整本书，含封面）与 .zj/.vzj（单章，纯文字）构建 ---------- */
@@ -374,31 +398,52 @@ async function buildVxs(book, password) {
   }, null, 2);
 }
 
-/* ---------- .sp / .vsp（整本视频合集：与小说同名，可 1~2 小时） ---------- */
-function spPayload(book) {
-  const clips = (book.videos || [])
+/* ---------- .sp / .vsp（视频合集：与小说同名，按章节自动平分成上下两集） ---------- */
+function sortedVideos(book) {
+  return (book.videos || [])
     .filter(v => v && v.dataUrl)
     .slice()
-    .sort((a, c) => (a.chapter || 0) - (c.chapter || 0) || (a.shot || 0) - (c.shot || 0))
-    .map(v => ({
-      chapter: v.chapter || 0, shot: v.shot || 0, sec: v.sec || clipSec(),
-      caption: v.caption || '', dataUrl: v.dataUrl,
-    }));
+    .sort((a, c) => (a.chapter || 0) - (c.chapter || 0) || (a.shot || 0) - (c.shot || 0));
+}
+/* 按章节平分：11 章 → 上集（前 5 章）+ 下集（后 6 章）；只有 1 章时不分 */
+function splitCollectionParts(book) {
+  const clips = sortedVideos(book);
+  const chapters = [...new Set(clips.map(v => v.chapter || 0))].filter(Boolean).sort((a, b) => a - b);
+  if (chapters.length < 2) return [{ label: '', clips }];
+  const half = Math.floor(chapters.length / 2);
+  const upper = new Set(chapters.slice(0, half));
+  return [
+    { label: '上', clips: clips.filter(v => upper.has(v.chapter || 0)) },
+    { label: '下', clips: clips.filter(v => !upper.has(v.chapter || 0)) },
+  ];
+}
+function collectionFileName(title, label, ext) {
+  return `${title}${label ? '-' + label : ''}.${ext}`;
+}
+function spPayload(book, part) {
+  const clips = part.clips.map(v => ({
+    chapter: v.chapter || 0, shot: v.shot || 0, sec: v.sec || clipSec(),
+    caption: v.caption || '', dataUrl: v.dataUrl,
+  }));
   const totalSec = clips.reduce((a, c) => a + c.sec, 0);
+  const chs = [...new Set(clips.map(c => c.chapter))].sort((a, b) => a - b);
   return {
-    fmt: 'sp', ver: 1, title: book.title, author: book.author || AUTHOR_NAME,
-    cover: book.cover || null, totalSec, clips, exportedAt: new Date().toISOString(),
+    fmt: 'sp', ver: 2, title: book.title, author: book.author || AUTHOR_NAME,
+    cover: book.cover || null, part: part.label,
+    chapters: chs.length ? [chs[0], chs[chs.length - 1]] : [],
+    totalSec, clips, exportedAt: new Date().toISOString(),
   };
 }
-function buildSp(book) {
-  return JSON.stringify(spPayload(book));
+function buildSp(book, part) {
+  return JSON.stringify(spPayload(book, part));
 }
-async function buildVsp(book, password) {
-  const payload = spPayload(book);
+async function buildVsp(book, part, password) {
+  const payload = spPayload(book, part);
   const cipher = await encryptText(JSON.stringify(payload.clips), password);
   return JSON.stringify({
-    fmt: 'vsp', ver: 1, title: payload.title, author: payload.author,
-    cover: payload.cover, enc: true, totalSec: payload.totalSec,
+    fmt: 'vsp', ver: 2, title: payload.title, author: payload.author,
+    cover: payload.cover, part: payload.part, chapters: payload.chapters,
+    enc: true, totalSec: payload.totalSec,
     clipsCipher: cipher, exportedAt: payload.exportedAt,
   });
 }
@@ -909,7 +954,7 @@ async function pumpVideoQueue() {
   const total = state.videos.reduce((a, v) => a + (v.sec || clipSec()), 0);
   setVideoStatus(
     `✅ 视频队列已清空：本书累计 ${state.videos.length} 段，合集总长约 ${fmtDuration(total)}。` +
-    `可在阅读器里播放整本合集，并导出为「书名.sp / 书名.vsp」。`);
+    `可在阅读器里播放整本合集，导出时会按章节自动平分成上下两集（书名-上.sp / 书名-下.sp）。`);
 }
 
 async function runChapterVideoJob({ title, type, chapterNo, text, lenType }) {
@@ -1101,19 +1146,24 @@ document.getElementById('downloadVzjBtn').onclick = async () => {
   if (!pw) return alert('请先设置加密密码');
   downloadFile(title + '-单章.vzj', await buildVzj(lastChapterText(), pw));
 };
-/* 视频合集与小说同名导出；单章视频不提供导出 */
-document.getElementById('downloadSpBtn').onclick = () => {
+/* 视频合集与小说同名导出（自动平分上下两集）；单章视频不提供导出 */
+async function exportDraftPart(index, encrypted) {
   const b = currentDraftBook();
-  if (!b.videos.length) return alert('还没有生成视频，无法导出合集');
-  downloadFile(b.title + '.sp', buildSp(b));
-};
-document.getElementById('downloadVspBtn').onclick = async () => {
-  const b = currentDraftBook();
-  if (!b.videos.length) return alert('还没有生成视频，无法导出合集');
+  const parts = splitCollectionParts(b);
+  const p = parts[index];
+  if (!p || !p.clips.length) return alert('这一集还没有视频：本书章节太少，或这一半的章节还没生成完');
+  if (!encrypted) {
+    downloadFile(collectionFileName(b.title, p.label, 'sp'), buildSp(b, p));
+    return;
+  }
   const pw = document.getElementById('encPw').value;
   if (!pw) return alert('请先设置加密密码');
-  downloadFile(b.title + '.vsp', await buildVsp(b, pw));
-};
+  downloadFile(collectionFileName(b.title, p.label, 'vsp'), await buildVsp(b, p, pw));
+}
+document.getElementById('downloadSpBtn').onclick = () => exportDraftPart(0, false);
+document.getElementById('downloadSpBtn2').onclick = () => exportDraftPart(1, false);
+document.getElementById('downloadVspBtn').onclick = () => exportDraftPart(0, true);
+document.getElementById('downloadVspBtn2').onclick = () => exportDraftPart(1, true);
 
 /* ---------- 上传到 GitHub 书店 ---------- */
 document.getElementById('uploadBtn').onclick = async () => {
