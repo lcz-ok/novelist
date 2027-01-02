@@ -18,7 +18,7 @@ code{background:#f0f1f4;padding:1px 6px;border-radius:6px}
   padding:14px 18px;background:#fff;border-bottom:1px solid var(--line);
   position:sticky;top:0;z-index:20;}
 .brand{display:flex;align-items:center;gap:8px;font-weight:700}
-.logo{font-size:20px}
+.logo{width:28px;height:28px;border-radius:7px;object-fit:cover;display:block}
 .brand-name{font-size:17px}
 .topbar-right{display:flex;align-items:center;gap:10px}
 .user-chip{background:var(--panel2);padding:4px 10px;border-radius:20px;font-size:12px;color:var(--muted)}
@@ -107,6 +107,15 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--text)}
 .reader-videos{display:flex;flex-direction:column;gap:10px}
 .collection-part{margin-top:12px;padding-top:10px;border-top:1px dashed #d9cfae}
 .collection-part .btn-row{margin-top:6px}
+
+/* 密钥输入框 + 明文显示按钮 */
+.input-with-eye{position:relative;display:flex;align-items:center;margin-top:6px}
+.input-with-eye .input{padding-right:42px}
+.eye-btn{position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  background:none;border:none;cursor:pointer;font-size:18px;line-height:1;padding:4px;opacity:.7}
+.eye-btn:hover{opacity:1}
+#keyTestRow{align-items:center;margin-top:6px}
+#keyTestResult{margin:0}
 
 .manage-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
 .manage-row:last-child{border-bottom:none}

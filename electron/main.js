@@ -10,6 +10,7 @@ function createWindow() {
     minHeight: 600,
     title: '小说器',
     backgroundColor: '#0f1115',
+    icon: path.join(__dirname, '..', 'assets', 'icon-256.png'),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

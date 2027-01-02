@@ -31,10 +31,11 @@ jobs:
 
       - name: Prepare www folder
         run: |
-          mkdir -p www/store/books
+          mkdir -p www/store/books www/assets
           cp index.html style.css app.js www/
           cp store/catalog.json www/store/
           cp store/books/sample1.xs www/store/books/
+          cp assets/icon-96.png assets/icon-192.png assets/favicon.png www/assets/
 
       - name: Init Capacitor config (json)
         run: |
@@ -55,6 +56,17 @@ jobs:
 
       - name: Sync web assets
         run: npx cap sync android
+
+      - name: Replace Android launcher icon (wuxia swordsman)
+        run: |
+          # 直接覆盖各密度的启动图标（圆形/方形都指向同一武侠剑客图）
+          for d in android/app/src/main/res/mipmap-*dpi; do
+            [ -d "$d" ] || continue
+            for n in ic_launcher ic_launcher_round; do
+              cp assets/icon-512.png "$d/$n.png" 2>/dev/null || true
+            done
+          done
+          ls android/app/src/main/res/ | grep mipmap
 
       - name: Build APK
         working-directory: android

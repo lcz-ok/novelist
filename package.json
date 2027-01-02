@@ -17,11 +17,11 @@
   "build": {
     "appId": "com.novelist.app",
     "productName": "小说器",
-    "files": ["index.html", "style.css", "app.js", "store/**/*", "electron/**/*"],
+    "files": ["index.html", "style.css", "app.js", "store/**/*", "electron/**/*", "assets/**/*"],
     "directories": { "output": "dist" },
-    "win": { "target": ["portable"], "artifactName": "Novelist-${version}-${arch}.${ext}" },
-    "mac": { "target": ["zip"], "category": "public.app-category.books", "artifactName": "Novelist-${version}-${arch}.${ext}" },
-    "linux": { "target": ["AppImage"], "category": "Reading", "artifactName": "Novelist-${version}-${arch}.${ext}" }
+    "win": { "target": ["portable"], "icon": "assets/icon.ico", "artifactName": "Novelist-${version}-${arch}.${ext}" },
+    "mac": { "target": ["zip"], "icon": "assets/icon-512.png", "category": "public.app-category.books", "artifactName": "Novelist-${version}-${arch}.${ext}" },
+    "linux": { "target": ["AppImage"], "icon": "assets/icon-512.png", "category": "Reading", "artifactName": "Novelist-${version}-${arch}.${ext}" }
   },
   "devDependencies": {
     "electron": "^31.0.0",

@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>小说器 · Novelist</title>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,7 +13,7 @@
   <!-- 顶部栏：仅标题与导入 -->
   <header class="topbar">
     <div class="brand">
-      <span class="logo">📖</span>
+      <img class="logo" src="assets/icon-96.png" alt="小说器">
       <span class="brand-name">小说器</span>
     </div>
     <div class="topbar-right">
@@ -86,8 +88,15 @@
         </div>
         <p class="hint small">已预置智谱（智谱AI）免费模型：文本 <code>glm-4.5-flash</code> · 生图 <code>cogview-3-flash</code> · 视频 <code>cogvideox-flash</code>。你只需填一个 API Key 即可使用。</p>
         <label>智谱 AI API Key（必填，注册 bigmodel.cn 免费获取）
-          <input type="password" id="cfgAiKey" class="input" placeholder="在 bigmodel.cn → API Keys 创建，形如 xxx.yyy">
+          <div class="input-with-eye">
+            <input type="password" id="cfgAiKey" class="input" placeholder="在 bigmodel.cn → API Keys 创建，形如 32位数字串.一串字母">
+            <button type="button" class="eye-btn" id="toggleKeyEye" title="显示/隐藏密钥">👁</button>
+          </div>
         </label>
+        <div id="keyTestRow" class="btn-row">
+          <button class="btn ghost small" id="testKeyBtn">🔍 测试这个密钥</button>
+          <span id="keyTestResult" class="hint small"></span>
+        </div>
         <details class="adv" open>
           <summary>视频生成配置（每章视频 / 整本合集）</summary>
           <label>每次生成秒数（已调到模型上限）

@@ -639,9 +639,9 @@ async function downloadBook(b) {
 const DEFAULT_AI_BASE = 'https://open.bigmodel.cn/api/paas/v4';
 const DEFAULT_AI_MODEL = 'glm-4.5-flash';
 const DEFAULT_IMG_MODEL = 'cogview-3-flash';
-const DEFAULT_AI_KEY = 'f0b8597f61f242d0a9815c58b4a65b3b'; // 智谱默认令牌，开箱即用
-// 统一取值：用户保存过就用用户的，否则用默认
-function aiKey()  { return state.cfg.aiKey  || DEFAULT_AI_KEY; }
+const DEFAULT_AI_KEY = '';   // 不再内置默认密钥：智谱默认令牌已过期（401），必须填你自己的
+// 统一取值：用户保存过就用用户的，否则空（会提示未配置）
+function aiKey()  { return (state.cfg.aiKey || '').trim(); }
 function aiBase()  { return (state.cfg.aiBase || DEFAULT_AI_BASE).replace(/\/$/, ''); }
 function aiModel()  { return state.cfg.aiModel || DEFAULT_AI_MODEL; }
 function imgModel() { return state.cfg.imgModel || DEFAULT_IMG_MODEL; }
@@ -655,13 +655,52 @@ function renderAdmin() {
 
 function fillCfgForm() {
   document.getElementById('cfgAiBase').value = state.cfg.aiBase || DEFAULT_AI_BASE;
-  document.getElementById('cfgAiKey').value = state.cfg.aiKey || DEFAULT_AI_KEY;
+  document.getElementById('cfgAiKey').value = state.cfg.aiKey || '';
   document.getElementById('cfgAiModel').value = state.cfg.aiModel || DEFAULT_AI_MODEL;
   document.getElementById('cfgImgModel').value = state.cfg.imgModel || DEFAULT_IMG_MODEL;
   document.getElementById('cfgVideoModel').value = state.cfg.videoModel || DEFAULT_VIDEO_MODEL;
   document.getElementById('cfgVideoSec').value = String(clipSec());
+  document.getElementById('keyTestResult').textContent = '';
   updateVideoPlanLabel();
 }
+
+/* 密钥明文显示/隐藏切换 */
+document.getElementById('toggleKeyEye').onclick = () => {
+  const input = document.getElementById('cfgAiKey');
+  const eye = document.getElementById('toggleKeyEye');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  eye.textContent = show ? '🙈' : '👁';
+  eye.title = show ? '隐藏密钥' : '显示密钥';
+};
+
+/* 测试当前填入的密钥是否可用 */
+document.getElementById('testKeyBtn').onclick = async () => {
+  const out = document.getElementById('keyTestResult');
+  const key = document.getElementById('cfgAiKey').value.trim();
+  const base = (document.getElementById('cfgAiBase').value.trim() || DEFAULT_AI_BASE).replace(/\/$/, '');
+  const model = document.getElementById('cfgAiModel').value.trim() || DEFAULT_AI_MODEL;
+  if (!key) { out.textContent = '⚠ 还没填密钥，请先粘贴你的智谱 API Key。'; return; }
+  out.textContent = '测试中…';
+  try {
+    const res = await fetch(base + '/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping，回一个字：好' }] }),
+    });
+    if (res.ok) {
+      out.textContent = '✅ 密钥可用！现在可以去写小说了。';
+    } else {
+      const data = await res.json().catch(() => ({}));
+      const msg = data.error?.message || ('HTTP ' + res.status);
+      out.textContent = res.status === 401
+        ? `❌ 密钥无效或已过期（${msg}）。请到 bigmodel.cn 重新创建一个，注意要完整复制（形如 32位串.字母串）。`
+        : `❌ 请求失败：${msg}`;
+    }
+  } catch (err) {
+    out.textContent = '❌ 网络不通：' + err.message + '（检查手机是否联网，或换网络）';
+  }
+};
 
 document.getElementById('adminLoginBtn').onclick = () => {
   const u = document.getElementById('adminUser').value.trim();
@@ -762,6 +801,10 @@ document.getElementById('genBtn').onclick = async () => {
   const writeCount = Math.min(parseInt(document.getElementById('genWriteCount').value) || 1, chapters - startNo + 1, 50);
   const status = document.getElementById('genStatus');
   if (!title) return alert('请填写书名');
+  if (!aiKey()) {
+    status.textContent = '⚠ 还没配置智谱 API Key：请到「配置」页填入你的密钥，点「🔍 测试这个密钥」确认可用后再开始写。';
+    return;
+  }
 
   const base = aiBase();
   const model = aiModel();
@@ -820,7 +863,9 @@ document.getElementById('genBtn').onclick = async () => {
       `✓ 完成 ${writeCount} 章，共约 ${actual} 字。第 ${lastQueued} 章的视频已在后台按章排队生成，` +
       `可在下方编辑、生成封面并重命名（视频慢，让它慢慢跑）。`;
   } catch (err) {
-    status.textContent = '生成失败：' + err.message + '（请检查智谱 API Key 是否正确）';
+    status.textContent = err.message === 'Failed to fetch'
+      ? '生成失败：网络连不上智谱服务器（请确认手机联网、或关掉代理/VPN 再试）。'
+      : '生成失败：' + err.message + '（请到配置页点「🔍 测试这个密钥」排查）';
   }
 };
 
