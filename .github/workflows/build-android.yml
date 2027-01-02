@@ -44,7 +44,10 @@ jobs:
             "appId": "com.novelist.app",
             "appName": "小说器",
             "webDir": "www",
-            "server": { "androidScheme": "https" }
+            "server": { "androidScheme": "https" },
+            "plugins": {
+              "CapacitorHttp": { "enabled": true }
+            }
           }
           JSON
 
@@ -59,12 +62,17 @@ jobs:
 
       - name: Replace Android launcher icon (wuxia swordsman)
         run: |
-          # 直接覆盖各密度的启动图标（圆形/方形都指向同一武侠剑客图）
+          # 直接覆盖各密度的启动图标（圆形/方形/adaptive 前景都指向同一武侠剑客图）
           for d in android/app/src/main/res/mipmap-*dpi; do
             [ -d "$d" ] || continue
             for n in ic_launcher ic_launcher_round; do
               cp assets/icon-512.png "$d/$n.png" 2>/dev/null || true
             done
+          done
+          # adaptive-icon 前景/背景也替换
+          for d in android/app/src/main/res/mipmap-*dpi; do
+            [ -d "$d" ] || continue
+            cp assets/icon-512.png "$d/ic_launcher_foreground.png" 2>/dev/null || true
           done
           ls android/app/src/main/res/ | grep mipmap
 
