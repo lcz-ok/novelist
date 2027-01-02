@@ -16,11 +16,44 @@ function checkAdmin(user, pass) {
 }
 const STORE_BRANCH = 'main';
 
-/* ---------- 工具：本地存储 ---------- */
+/* ---------- 工具：本地存储（优先 IndexedDB，容量大，可装视频；回退 localStorage） ---------- */
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { localStorage.setItem(k, JSON.stringify(v)); },
 };
+
+/* IndexedDB：用于存放带视频的大体积书架 */
+let _dbp = null;
+function idb() {
+  if (_dbp) return _dbp;
+  _dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('novelist-db', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return _dbp;
+}
+async function idbGet(k, d) {
+  try {
+    const db = await idb();
+    return await new Promise((res) => {
+      const tx = db.transaction('kv').objectStore('kv').get(k);
+      tx.onsuccess = () => res(tx.result ?? d);
+      tx.onerror = () => res(d);
+    });
+  } catch { return store.get(k, d); }
+}
+async function idbSet(k, v) {
+  try {
+    const db = await idb();
+    await new Promise((res) => {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(v, k);
+      tx.oncomplete = res;
+    });
+  } catch { store.set(k, v); }
+}
 
 /* 自动从 GitHub Pages 地址推断所属仓库（读者无需配置即可看到书店）。
  * 形如 https://<owner>.github.io/<repo>/  ->  owner/repo */
@@ -37,16 +70,22 @@ function detectRepoFromUrl() {
 }
 
 const state = {
-  shelf: store.get('xs_shelf', []),      // [{id,title,author,cover(=dataURL或null),body,enc,addedAt}]
+  shelf: [],                              // [{id,title,author,cover,body,bodyCipher,enc,videos,addedAt}]
   cfg: store.get('xs_cfg', {}),           // {repo,token,aiBase,aiKey,aiModel}
   isAdmin: sessionStorage.getItem('xs_admin') === '1',
   currentBook: null,
   coverDataUrl: null,
+  videos: [],                             // 当前草稿累积的短剧片段 [{caption,dataUrl}]
 };
+/* 启动时从 IndexedDB 异步加载书架 */
+(async () => {
+  state.shelf = await idbGet('xs_shelf', []);
+  renderShelf();
+})();
 /* 书店仓库 = 管理员手动配置 或 从 Pages 地址自动推断 */
 function activeRepo() { return state.cfg.repo || detectRepoFromUrl(); }
 
-function saveShelf() { store.set('xs_shelf', state.shelf); }
+function saveShelf() { idbSet('xs_shelf', state.shelf); }
 function saveCfg() { store.set('xs_cfg', state.cfg); }
 
 /* ---------- 视图切换 ---------- */
@@ -92,6 +131,7 @@ function bookCard(book, onClick) {
       <div class="book-title"></div>
       <div class="book-author"></div>
       ${book.enc ? '<span class="badge enc">加密</span>' : ''}
+      ${(book.videos && book.videos.length) || book.videosCipher ? '<span class="badge" style="background:#fde68a;color:#92400e">🎬短剧</span>' : ''}
     </div>`;
   el.querySelector('.book-title').textContent = book.title;
   el.querySelector('.book-author').textContent = book.author || '佚名';
@@ -117,12 +157,15 @@ function splitChapters(body) {
 }
 
 async function openBook(book) {
-  // 加密书：打开查看时才输入密码解密
+  // 加密书：打开查看时才输入密码解密（正文 + 视频一起解）
   if (book.enc && book.bodyCipher) {
     const pw = prompt(`《${book.title}》是加密小说，请输入查看密码：`);
     if (pw === null) return;
     try {
       book.body = await decryptText(book.bodyCipher, pw);
+      if (book.videosCipher) {
+        try { book.videos = JSON.parse(await decryptText(book.videosCipher, pw)); } catch { book.videos = []; }
+      }
     } catch {
       return alert('密码错误，无法打开这本加密小说');
     }
@@ -141,7 +184,29 @@ async function openBook(book) {
   });
   sel.onchange = () => loadChapter(chapters[sel.value]);
   loadChapter(chapters[0]);
+  renderReaderVideos(book.videos || []);
   document.getElementById('readerModal').hidden = false;
+}
+
+/* 阅读器里渲染短剧播放列表（点开小说就能看） */
+function renderReaderVideos(videos) {
+  const wrap = document.getElementById('readerVideosWrap');
+  const box = document.getElementById('readerVideos');
+  box.innerHTML = '';
+  if (!videos.length) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  const total = videos.length * 5; // 每段约5秒
+  const info = document.getElementById('readerVideosInfo');
+  info.textContent = `🎬 短剧 · 共 ${videos.length} 段 · 约 ${Math.floor(total/60)}分${total%60}秒`;
+  videos.forEach((v, i) => {
+    const item = document.createElement('div');
+    item.className = 'video-item';
+    item.innerHTML = `<div class="cap">${i+1}. ${v.caption || ''}</div>`;
+    const el = document.createElement('video');
+    el.src = v.dataUrl; el.controls = true; el.preload = 'metadata';
+    item.appendChild(el);
+    box.appendChild(item);
+  });
 }
 
 function loadChapter(text) {
@@ -187,15 +252,18 @@ document.getElementById('readerExport').onclick = () => {
 /* ---------- .xs/.vxs（整本书，含封面）与 .zj/.vzj（单章，纯文字）构建 ---------- */
 function buildXs(book) {
   return JSON.stringify({
-    fmt: 'xs', ver: 1, title: book.title, author: book.author || AUTHOR_NAME,
-    cover: book.cover || null, body: book.body || '', enc: false, exportedAt: new Date().toISOString(),
+    fmt: 'xs', ver: 2, title: book.title, author: book.author || AUTHOR_NAME,
+    cover: book.cover || null, body: book.body || '', enc: false,
+    videos: book.videos || [], exportedAt: new Date().toISOString(),
   }, null, 2);
 }
 async function buildVxs(book, password) {
   const body = await encryptText(book.body || '', password);
+  // 视频也一起加密（base64 字符串加密）
+  const videos = await encryptText(JSON.stringify(book.videos || []), password);
   return JSON.stringify({
-    fmt: 'vxs', ver: 1, title: book.title, author: book.author || AUTHOR_NAME,
-    cover: book.cover || null, enc: true, bodyCipher: body, exportedAt: new Date().toISOString(),
+    fmt: 'vxs', ver: 2, title: book.title, author: book.author || AUTHOR_NAME,
+    cover: book.cover || null, enc: true, bodyCipher: body, videosCipher: videos, exportedAt: new Date().toISOString(),
   }, null, 2);
 }
 /* 单章文件：只有一章正文，无封面、无作者等元数据 */
@@ -248,10 +316,10 @@ document.getElementById('filePicker').onchange = async (e) => {
   let data;
   try { data = JSON.parse(text); } catch { return alert('无法识别的文件，仅支持本应用的 .xs / .vxs 文件'); }
   if (data.fmt === 'xs') {
-    importToShelf({ ...data, body: data.body || '' });
+    importToShelf({ ...data, body: data.body || '', videos: data.videos || [] });
   } else if (data.fmt === 'vxs') {
-    // 加密书：直接存密文，不解密；打开阅读器时再要密码
-    importToShelf({ title: data.title, author: data.author, cover: data.cover, bodyCipher: data.bodyCipher, enc: true });
+    // 加密书：直接存密文，不解密；打开阅读器时再要密码（视频也加密）
+    importToShelf({ title: data.title, author: data.author, cover: data.cover, bodyCipher: data.bodyCipher, videosCipher: data.videosCipher || null, enc: true });
   } else {
     alert('无法识别的文件格式');
   }
@@ -262,11 +330,13 @@ function importToShelf(data) {
   state.shelf.push({
     id, title: data.title || '未命名', author: data.author || AUTHOR_NAME,
     cover: data.cover || null, body: data.body || '', bodyCipher: data.bodyCipher || null,
+    videos: data.videos || [], videosCipher: data.videosCipher || null,
     enc: !!data.enc, addedAt: Date.now(),
   });
   saveShelf(); renderShelf();
   switchView('shelf');
-  alert(`已导入《${data.title}》到书架${data.enc ? '（加密书，打开时需输入密码）' : ''}`);
+  const v = data.videos && data.videos.length ? `，含 ${data.videos.length} 个短剧片段` : '';
+  alert(`已导入《${data.title}》到书架${data.enc ? '（加密书，打开时需输入密码）' : ''}${v}`);
 }
 
 function downloadFile(name, content) {
@@ -340,10 +410,10 @@ async function downloadBook(b) {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.fmt === 'xs') {
-      importToShelf({ ...b, body: data.body });
+      importToShelf({ ...b, body: data.body, videos: data.videos || [] });
     } else if (data.fmt === 'vxs') {
-      // 加密书：存密文，打开查看时再输密码
-      importToShelf({ ...b, bodyCipher: data.bodyCipher, enc: true });
+      // 加密书：存密文，打开查看时再输密码（视频也加密）
+      importToShelf({ ...b, bodyCipher: data.bodyCipher, videosCipher: data.videosCipher || null, enc: true });
     } else alert('书籍数据损坏');
   } catch (err) { alert('下载失败：' + err.message); }
 }
@@ -585,17 +655,17 @@ document.getElementById('genVideoBtn').onclick = async () => {
   const type = document.getElementById('genType').value;
   if (!body) return alert('还没有正文，先生成小说内容再做短剧。');
   status.textContent = 'AI 正在把正文拆成一个个镜头…';
-  list.innerHTML = '';
   try {
-    /* 第一步：让文本模型把正文拆成 N 个分镜提示词（每个 ≤512 字符） */
+    /* 第一步：让文本模型把正文拆成 N 个分镜（一次拆多些，凑够时长） */
+    const shotCount = parseInt(document.getElementById('genShotCount').value) || 8;
     const splitRes = await fetch(aiBase() + '/chat/completions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiKey() },
       body: JSON.stringify({
         model: aiModel(),
         messages: [
-          { role: 'system', content: `你是短剧导演。把给出的${type}小说正文改写成 3~5 个电影分镜。每个分镜用一句不超过 80 字的中文画面描述（含人物动作、场景、光线），适合 AI 生成视频。只输出 JSON 数组，形如 ["分镜1","分镜2"]，不要解释。` },
-          { role: 'user', content: `书名：《${title}》\n正文：\n${body.slice(0, 2000)}` },
+          { role: 'system', content: `你是短剧导演。把给出的${type}小说正文改写成 ${shotCount} 个电影分镜，按剧情顺序排列。每个分镜用一句不超过 80 字的中文画面描述（含人物动作、场景、光线），适合 AI 生成视频。只输出 JSON 数组，形如 ["分镜1","分镜2"]，不要解释。` },
+          { role: 'user', content: `书名：《${title}》\n正文：\n${body.slice(0, 3000)}` },
         ],
       }),
     });
@@ -604,33 +674,39 @@ document.getElementById('genVideoBtn').onclick = async () => {
     const raw = splitData.choices?.[0]?.message?.content?.trim() || '[]';
     const m = raw.match(/\[[\s\S]*\]/);
     let shots = [];
-    try { shots = JSON.parse(m ? m[0] : raw); } catch { shots = raw.split('\n').filter(Boolean).slice(0, 5); }
-    shots = shots.filter(s => typeof s === 'string' && s.trim()).slice(0, 6);
+    try { shots = JSON.parse(m ? m[0] : raw); } catch { shots = raw.split('\n').filter(Boolean).slice(0, shotCount); }
+    shots = shots.filter(s => typeof s === 'string' && s.trim()).slice(0, shotCount);
     if (!shots.length) throw new Error('AI 没有给出有效分镜');
 
-    status.textContent = `共 ${shots.length} 个镜头，正在逐一生成（每个约需 1~2 分钟）…`;
+    const base = state.videos.length;
+    status.textContent = `共 ${shots.length} 个镜头，逐一生成并嵌入本书（每个约需 1~2 分钟）…`;
 
-    /* 第二步：逐个调用视频异步接口并轮询 */
+    /* 第二步：逐个生成视频，转 base64 内嵌进 state.videos */
     for (let i = 0; i < shots.length; i++) {
       const shot = shots[i];
       const prompt = `${type}短剧镜头，电影质感，唯美氛围：${shot}`;
       const item = document.createElement('div');
       item.className = 'video-item';
-      item.innerHTML = `<div class="cap">镜头 ${i + 1}/${shots.length}：${shot}</div><div class="cap" style="color:#b45309">⏳ 生成中…</div>`;
+      item.innerHTML = `<div class="cap">镜头 ${base + i + 1}：${shot}</div><div class="cap" style="color:#b45309">⏳ 生成中…</div>`;
       list.appendChild(item);
       try {
         const task = await createVideoTask(prompt);
         const videoUrl = await pollVideoTask(task);
-        item.querySelector('.cap:last-child').innerHTML = `✅ 完成 · <a href="${videoUrl}" download="${title}-镜头${i + 1}.mp4" target="_blank">下载 mp4</a>`;
+        /* 下载并转 base64，永久内嵌进小说文件 */
+        const blob = await (await fetch(videoUrl)).blob();
+        const dataUrl = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); });
+        state.videos.push({ caption: shot, dataUrl });
         const v = document.createElement('video');
-        v.src = videoUrl; v.controls = true;
+        v.src = dataUrl; v.controls = true;
         item.prepend(v);
+        item.querySelector('.cap:last-child').textContent = '✅ 已嵌入本书，导出/导入都会带上';
       } catch (e) {
         item.querySelector('.cap:last-child').textContent = '❌ 该镜头失败：' + e.message;
       }
-      status.textContent = `进度 ${i + 1}/${shots.length}…`;
+      status.textContent = `进度 ${i + 1}/${shots.length} · 本书已累积 ${state.videos.length} 段`;
     }
-    status.textContent = `✓ 全部完成！按顺序下载上面的 mp4，用剪辑软件合并即为整本短剧。`;
+    const total = state.videos.length * 5;
+    status.textContent = `✓ 完成！本书现含 ${state.videos.length} 段短剧，约 ${Math.floor(total/60)}分${total%60}秒。再点一次可基于新章节继续累积，直至 10~20 分钟。导出 .xs 即把视频一起打包。`;
   } catch (err) {
     status.textContent = '短剧生成失败：' + err.message;
   }
@@ -684,6 +760,7 @@ function currentDraftBook() {
     author: document.getElementById('finalAuthor').value.trim() || AUTHOR_NAME,
     cover: state.coverDataUrl,
     body: document.getElementById('genBody').value,
+    videos: state.videos || [],
   };
 }
 

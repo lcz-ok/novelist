@@ -92,6 +92,9 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--text)}
 .video-item video{width:100%;border-radius:8px;background:#000}
 .video-item .cap{font-size:12px;color:var(--sub);margin:6px 2px}
 .video-item a{font-size:12px;color:#2563eb;margin:2px}
+#readerVideosWrap{border-top:2px solid var(--line);background:#faf7ef;padding:10px 14px;max-height:45vh;overflow-y:auto}
+.reader-videos-head{font-size:13px;font-weight:700;color:#8a5a00;margin-bottom:8px}
+.reader-videos{display:flex;flex-direction:column;gap:10px}
 
 .manage-row{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)}
 .manage-row:last-child{border-bottom:none}

@@ -211,7 +211,15 @@
         <!-- 短剧视频：用 CogVideoX-Flash 把正文逐段生成短剧片段，可逐一下载后自行合并 -->
         <div class="editor-wrap" id="videoWrap" hidden>
           <label>🎬 生成短剧视频（智谱 CogVideoX-Flash 免费模型）</label>
-          <p class="hint small">AI 会把正文拆成一个个镜头，逐一生成短剧片段（每段约 5 秒）。生成后可逐一保存，再用任意剪辑软件把它们按顺序合并成完整短剧。</p>
+          <p class="hint small">AI 会把正文拆成一个个镜头，逐一生成短剧片段（每段约 5 秒）并<b>直接嵌入本书</b>。可多次点击、按章节累积，凑成 10~20 分钟的整本短剧。导出 .xs 时视频一起打包，导入即带回。</p>
+          <label>本次生成几个镜头
+            <select id="genShotCount" class="input">
+              <option value="5">5 个（约 25 秒）</option>
+              <option value="8" selected>8 个（约 40 秒）</option>
+              <option value="12">12 个（约 1 分钟）</option>
+              <option value="20">20 个（约 1 分 40 秒）</option>
+            </select>
+          </label>
           <div class="btn-row">
             <button class="btn" id="genVideoBtn">🎬 生成本章短剧片段</button>
           </div>
@@ -243,6 +251,12 @@
     <button class="btn ghost small" id="readerClose">✕</button>
   </div>
   <div class="reader-pages" id="readerPages"></div>
+  <div id="readerVideosWrap" hidden>
+    <div class="reader-videos-head">
+      <span id="readerVideosInfo"></span>
+    </div>
+    <div class="reader-videos" id="readerVideos"></div>
+  </div>
   <div class="reader-bar">
     <button class="btn ghost small" id="readerExport">导出 .xs</button>
     <span class="reader-page-info" id="readerPageInfo"></span>
